@@ -11,6 +11,9 @@ Everything runs in the browser: uploaded files and figures never leave the devic
    111A / 112A capital gains, HRA, 80C/80D/80CCD/80GG etc., 234A / 234B / 234F).
 5. Suggests savings: unclaimed deductions, regime choice, AIS mismatches, next-year planning.
 6. Shows the filled ITR schedule by schedule, a review checklist, filing steps, JSON backup.
+7. Library tab: searchable index of official Income Tax Department documents (forms, user manuals,
+   AIS, e-verify, refunds, notices, circulars) and "My documents", a private locker that keeps the
+   user's own tax files in this browser (IndexedDB).
 
 ## Why there is no direct portal login
 The income-tax portal gives API access only to registered e-Return Intermediaries (ERIs).

@@ -1,8 +1,8 @@
 // Offline cache for the app shell. User data never passes through here.
-const CACHE = 'itr-assistant-v1';
+const CACHE = 'itr-assistant-v2';
 const ASSETS = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/tax.js', 'js/itrform.js', 'js/advice.js', 'js/form16.js', 'js/ais.js', 'js/itr.js',
+  'js/app.js', 'js/tax.js', 'js/itrform.js', 'js/advice.js', 'js/form16.js', 'js/ais.js', 'js/itr.js', 'js/library.js',
   'vendor/pdf.min.mjs', 'vendor/pdf.worker.min.mjs',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
