@@ -68,12 +68,13 @@ the same blockers from the outside.
 
 ## Running it
 
-Everything under `public/` is the app; there is no build step. Any static host will
+Everything under `public/` is the app; there is no build step. A landing page that
+explains the app lives at `public/welcome/` and is served at `/welcome/`; it links into the app at `../`. Any static host will
 do, and HTTPS or localhost is needed for the service worker and the install prompt.
 
 ```
 npm run serve      # http://localhost:8080
-npm test           # 23 tests: engines, form chooser, every palette
+npm test           # 25 tests: engines, form chooser, every palette, landing page
 ```
 
 Pushing to `main` runs the tests and, if they pass, deploys `public/` to GitHub Pages.
@@ -92,6 +93,7 @@ Pushing to `main` runs the tests and, if they pass, deploys `public/` to GitHub 
 | `itr.js` | Form determination, questionnaire, savings advisor. |
 | `export.js` | ITR JSON builders. |
 | `app.js` | Board, chevron path, panels, gating. |
+| `welcome/index.html` | Landing page. One file, no scripts or web fonts, and nothing loaded from other sites. |
 
 `npm test`
 
@@ -106,7 +108,7 @@ Verify against the ITD utility before filing. A calculation tool, not tax advice
 
 ## Tests
 
-`npm test` runs 23 tests under `tests/`:
+`npm test` runs 25 tests under `tests/`:
 
 - **engines.test.mjs** runs the two assertion suites (`tax-suite.cjs`, `gains-suite.cjs`)
   and fails if either reports a failure or shrinks. 76 assertions between them, checked
@@ -115,6 +117,8 @@ Verify against the ITD utility before filing. A calculation tool, not tax advice
   form still produces a number.
 - **themes.test.mjs** asserts fifteen contrast pairs across all seven palettes in both
   modes. Adding a palette means adding a seed and running this, not auditing by eye.
+- **landing.test.mjs** checks that the landing page loads nothing from another site and
+  that its links into the app resolve.
 
 ## Licence
 

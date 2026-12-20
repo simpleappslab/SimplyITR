@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SimplyITR: work out your Indian income-tax return on your own device</title>
+<meta name="description" content="SimplyITR reads your Form 16, AIS, 26AS and broker statements in your browser, picks the ITR form, compares the old and new regimes and builds an ITR JSON for the income-tax utility. No account, no upload.">
+<meta name="theme-color" content="#2A3F6E" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1320" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="SimplyITR">
+<meta property="og:description" content="Work out your Indian income-tax return in your browser. Your documents are read on your device and never uploaded.">
+<meta property="og:type" content="website">
+<link rel="icon" href="../icon-192.png">
+<link rel="apple-touch-icon" href="../icon-192.png">
+<!-- No web fonts, scripts or trackers: this page makes no request outside the site. -->
+<style>
+:root{
+  --canvas:#EDF0F5; --paper:#FFFFFF; --inset:#F5F7FA;
+  --ink:#131C32; --ink2:#414E6B; --ink3:#5E687D; --line:#D4DBE6;
+  --accent:#2A3F6E; --accent-hover:#1C2C50; --on-accent:#FFFFFF;
+  --done:#1B6B45; --done-wash:#E4F1EA;
+  --here-wash:#E3E9F5; --later:#E6EAF1; --later-ink:#5E687D;
+  --serif:"Iowan Old Style","Charter","Bitstream Charter","Sitka Text",Cambria,Georgia,serif;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  --measure:38rem;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --canvas:#0E1320; --paper:#161C2C; --inset:#1D2435;
+    --ink:#EDF1F8; --ink2:#B2BBCE; --ink3:#97A0B5; --line:#2A3346;
+    --accent:#8FA6DC; --accent-hover:#B0C2EA; --on-accent:#0E1320;
+    --done:#6FC396; --done-wash:#16291F;
+    --here-wash:#1F2A45; --later:#1D2435; --later-ink:#97A0B5;
+  }
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--canvas);color:var(--ink);font:17px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-underline-offset:.18em}
+a:hover{color:var(--accent-hover)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:4px}
+.skip{position:absolute;left:-999px;top:8px;background:var(--paper);padding:8px 14px;z-index:9}
+.skip:focus{left:12px}
+.wrap{max-width:68rem;margin:0 auto;padding:0 clamp(1.1rem,4vw,2.5rem)}
+
+/* header */
+.top{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-block:1.1rem}
+.brand{font:700 1.15rem/1 var(--serif);color:var(--ink);text-decoration:none;letter-spacing:-.01em}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.7rem 1.4rem;
+  border-radius:10px;font:600 1rem/1.2 var(--sans);text-decoration:none;border:2px solid var(--accent)}
+.btn.primary{background:var(--accent);color:var(--on-accent)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover);color:var(--on-accent)}
+.btn.plain{background:transparent;color:var(--accent)}
+.btn.small{min-height:40px;padding:.45rem 1rem;font-size:.95rem}
+
+/* hero */
+.hero{padding-block:clamp(2.5rem,8vw,5.5rem) clamp(2rem,5vw,3.5rem)}
+h1{font:600 clamp(2.15rem,5.4vw,3.7rem)/1.08 var(--serif);letter-spacing:-.022em;margin:0 0 1.4rem;max-width:17ch}
+.lede{font-size:clamp(1.05rem,1.6vw,1.2rem);color:var(--ink2);max-width:var(--measure);margin:0 0 2rem}
+.ctas{display:flex;flex-wrap:wrap;gap:.75rem}
+
+/* the seven stages, as the app draws them */
+.path{margin-top:clamp(2.5rem,6vw,4rem)}
+.path ol{list-style:none;margin:0;padding:0;display:flex}
+.path li{flex:1 1 0;position:relative;min-height:64px;display:flex;align-items:center;padding:0 1.6rem 0 2.2rem;
+  margin-left:-12px;background:var(--later);color:var(--later-ink);font-weight:600;font-size:.95rem;line-height:1.25;
+  clip-path:polygon(0 0,calc(100% - 18px) 0,100% 50%,calc(100% - 18px) 100%,0 100%,18px 50%)}
+.path li:first-child{margin-left:0;padding-left:1.2rem;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 50%,calc(100% - 18px) 100%,0 100%)}
+.path li.done{background:var(--done-wash);color:var(--done)}
+.path li.here{background:var(--accent);color:var(--on-accent);flex-grow:1.6}
+.path li.next{background:var(--here-wash);color:var(--accent)}
+.path .st{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.path p{margin:.9rem 0 0;color:var(--ink3);font-size:.92rem}
+@media (prefers-reduced-motion:no-preference){
+  .path li{animation:fill .5s ease-out both;animation-delay:calc(var(--i) * 90ms)}
+  @keyframes fill{from{background:var(--later);color:var(--later-ink)}}
+}
+@media (max-width:760px){
+  .path ol{flex-direction:column;gap:6px}
+  .path li,.path li:first-child{margin-left:0;min-height:46px;padding:0 1rem;border-radius:8px;clip-path:none}
+  .path li.here{flex-grow:0}
+}
+
+/* sections */
+section{padding-block:clamp(2.5rem,6vw,4rem);border-top:1px solid var(--line)}
+h2{font:600 clamp(1.5rem,2.6vw,2rem)/1.2 var(--serif);letter-spacing:-.015em;margin:0 0 1rem;max-width:24ch}
+h3{font:650 1.05rem/1.35 var(--sans);margin:0 0 .3rem}
+section > .wrap > p,.split p{max-width:var(--measure);color:var(--ink2);margin:0 0 1rem}
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(1.5rem,5vw,4rem);align-items:start}
+@media (max-width:860px){.split{grid-template-columns:1fr}}
+
+/* privacy facts */
+.facts{margin:0;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:.4rem 1.4rem}
+.facts div{display:grid;grid-template-columns:8.5rem 1fr;gap:1rem;padding:1rem 0;border-top:1px solid var(--line)}
+.facts div:first-child{border-top:0}
+.facts dt{font-weight:650}
+.facts dd{margin:0;color:var(--ink2)}
+@media (max-width:520px){.facts div{grid-template-columns:1fr;gap:.15rem}}
+
+/* what it does: a real sequence, so numbered */
+.steps{list-style:none;counter-reset:s;margin:1.5rem 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:1.6rem 2.5rem}
+.steps li{counter-increment:s;position:relative;padding-left:2.6rem;max-width:30rem}
+.steps li::before{content:counter(s);position:absolute;left:0;top:-.1rem;font:600 1.5rem/1 var(--serif);color:var(--accent)}
+.steps p{margin:0;color:var(--ink2);font-size:.98rem}
+
+/* documents and limits */
+.docs{list-style:none;margin:1.25rem 0 0;padding:0;max-width:44rem}
+.docs li{display:grid;grid-template-columns:minmax(9rem,13rem) 1fr;gap:1rem;padding:.85rem 0;border-top:1px solid var(--line)}
+.docs li:last-child{border-bottom:1px solid var(--line)}
+.docs b{font-weight:650}
+.docs span{color:var(--ink2)}
+@media (max-width:520px){.docs li{grid-template-columns:1fr;gap:.1rem}}
+.limits{margin:1.25rem 0 0;padding-left:1.2rem;max-width:var(--measure)}
+.limits li{margin-bottom:.7rem;color:var(--ink2)}
+.limits b{color:var(--ink);font-weight:650}
+.after{margin:1.25rem 0 0;padding-left:1.4rem;max-width:var(--measure);color:var(--ink2)}
+.after li{margin-bottom:.6rem;padding-left:.3rem}
+
+/* closing */
+.close{background:var(--paper);border-top:1px solid var(--line)}
+.close h2{max-width:22ch}
+.years{color:var(--ink2);margin:0 0 1.6rem}
+footer{padding-block:2rem 3rem;color:var(--ink3);font-size:.9rem}
+footer p{margin:0 0 .5rem;max-width:46rem}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="wrap top">
+  <a class="brand" href="./">SimplyITR</a>
+  <a class="btn primary small" href="../">Open the app</a>
+</header>
+
+<main id="main">
+  <div class="wrap hero">
+    <h1>Work out your income-tax return without uploading a single document.</h1>
+    <p class="lede">SimplyITR reads your Form 16, AIS, 26AS and broker statements inside your browser, picks the ITR form you need, compares the old and new regimes, and builds a JSON file you load into the income-tax department's utility. There is no account and no server.</p>
+    <div class="ctas">
+      <a class="btn primary" href="../">Start your return</a>
+      <a class="btn plain" href="#limits">See what it can't do</a>
+    </div>
+
+    <div class="path" aria-labelledby="path-note">
+      <ol>
+        <li class="done" style="--i:0">You<span class="st">, done</span></li>
+        <li class="done" style="--i:1">Documents<span class="st">, done</span></li>
+        <li class="here" style="--i:2" aria-current="step">Income</li>
+        <li class="next" style="--i:3">Import P&amp;L</li>
+        <li style="--i:4">Deductions</li>
+        <li style="--i:5">Taxes paid</li>
+        <li style="--i:6">Review</li>
+      </ol>
+      <p id="path-note">The app takes you through seven stages, one question at a time. You can't continue past a stage until what it needs is filled in.</p>
+    </div>
+  </div>
+
+  <section aria-labelledby="privacy">
+    <div class="wrap split">
+      <div>
+        <h2 id="privacy">Your documents stay on your device</h2>
+        <p>Form 16, AIS and your broker's P&amp;L hold your PAN, salary and investments. SimplyITR opens them in the browser you're using and nowhere else.</p>
+      </div>
+      <dl class="facts">
+        <div><dt>Account</dt><dd>None. You don't sign up or sign in.</dd></div>
+        <div><dt>Uploads</dt><dd>None. Files are read on the device, including password-protected Form 16 PDFs.</dd></div>
+        <div><dt>Your draft</dt><dd>Saved in this browser's storage. One button erases it once you've filed.</dd></div>
+        <div><dt>Internet</dt><dd>Needed to open the app the first time. After that it keeps working offline, and you can install it like an app.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section aria-labelledby="does">
+    <div class="wrap">
+      <h2 id="does">What it does, in the order you meet it</h2>
+      <ol class="steps">
+        <li><h3>Reads your tax documents</h3><p>Form 16, AIS, TIS and 26AS, so most figures are filled in before you type anything.</p></li>
+        <li><h3>Works out capital gains</h3><p>Matches buys and sells first-in, first-out, applies holding periods, the 23 July 2024 rate change and 31 January 2018 grandfathering, and keeps intraday and F&amp;O apart as business income.</p></li>
+        <li><h3>Picks your ITR form</h3><p>Chooses from ITR-1 to ITR-4 using your answers, and names the schedules you still have to fill.</p></li>
+        <li><h3>Compares both regimes</h3><p>Slabs, the 87A rebate, surcharge and cess, and interest under 234A, 234B and 234C, side by side.</p></li>
+        <li><h3>Suggests where to save</h3><p>Shows what a deduction is worth at your own tax rate.</p></li>
+        <li><h3>Checks and exports</h3><p>Compares your return with AIS and 26AS, then saves an ITR JSON and a computation sheet.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section aria-labelledby="reads">
+    <div class="wrap">
+      <h2 id="reads">What you can give it</h2>
+      <ul class="docs">
+        <li><b>Form 16</b><span>PDF from your employer, password-protected or not.</span></li>
+        <li><b>AIS and TIS</b><span>JSON or PDF, as downloaded from the income-tax portal.</span></li>
+        <li><b>Form 26AS</b><span>Your tax credit statement, as PDF or text.</span></li>
+        <li><b>Capital gains statements</b><span>Tax P&amp;L from your broker or mutual fund registrar, as CSV, Excel or PDF. Each file is checked against the year you're filing.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-labelledby="limits">
+    <div class="wrap">
+      <h2 id="limits">What it can't do</h2>
+      <p>Knowing this up front saves you a surprise on filing day.</p>
+      <ul class="limits">
+        <li><b>It doesn't fetch your AIS or 26AS.</b> There is no public way to do that, so you download them from the portal yourself.</li>
+        <li><b>It doesn't connect to your broker or fund house.</b> You export the statement and open it here.</li>
+        <li><b>It doesn't file your return.</b> You upload and e-verify on incometax.gov.in.</li>
+        <li><b>It doesn't fill every schedule.</b> Schedules AL, FA, FSI, TR and CFL are left for you, and Schedule CG gets totals rather than a row for each share or fund.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-labelledby="after">
+    <div class="wrap">
+      <h2 id="after">When you finish in SimplyITR</h2>
+      <ol class="after">
+        <li>Download the ITR offline utility for your year from incometax.gov.in.</li>
+        <li>Import the JSON that SimplyITR saved, and fill in anything the utility still asks for.</li>
+        <li>Run the utility's validation, then upload.</li>
+        <li>E-verify within 30 days. A return that isn't verified counts as not filed.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="close" aria-labelledby="start">
+    <div class="wrap">
+      <h2 id="start">Start with the documents you already have</h2>
+      <p class="years">Covers AY 2026-27 (FY 2025-26) and AY 2027-28 (FY 2026-27).</p>
+      <a class="btn primary" href="../">Start your return</a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>SimplyITR is a calculation tool, not tax advice, and it isn't connected to the Income Tax Department. Check every figure in the department's utility before you file.</p>
+  <p>Free and open source under the MIT licence. <a href="https://github.com/simpleappslab/SimplyITR">Read the code on GitHub</a>.</p>
+</footer>
+</body>
+</html>
