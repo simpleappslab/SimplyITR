@@ -271,6 +271,116 @@ function scheduleCG(input, result){
   };
 }
 
+/* ---------------- scrip-wise and disclosure schedules ----------------
+   Element names follow the ITR-2/3 schema as far as it could be checked:
+   the Schedule 112A row names come from the department's published schema
+   change log. AL, FA, CFL and VDA names could not be checked against the
+   current release from where this was built, so each block carries a note.
+   The utility validates on import and names anything it does not accept. */
+var GF_ACQ = Date.UTC(2018, 1, 1);
+function isoDay(t){ return t == null ? undefined : new Date(t).toISOString().slice(0, 10); }
+
+/* rows: lot-level disposals from gains.js (bucket ltcg112A_*) */
+function schedule112A(rows){
+  rows = (rows || []).filter(function(d){ return /^ltcg112A/.test(d.bucket || ''); });
+  if (!rows.length) return undefined;
+  var tot = { sale:0, cost:0, acq:0, lower:0, fmv:0, exp:0, ded:0, bal:0 };
+  var dtls = rows.map(function(d){
+    var before = d.buyDate != null && d.buyDate < GF_ACQ;
+    var fmvTotal = before && d.fmv31Jan2018 != null ? d.fmv31Jan2018 * d.qty : 0;
+    var lower = before ? Math.min(d.proceeds, fmvTotal) : 0;
+    var ded = d.cost + d.charges;
+    var row = {
+      ShareOnOrBefore: before ? 'BE' : 'AE',
+      ISINCode: d.isin || undefined,
+      ShareUnitName: d.symbol || undefined,
+      NumSharesUnits: d.qty,
+      SalePricePerShareUnit: d.sellPrice,
+      TotSaleValue: n(d.proceeds),
+      CostAcqWithoutIndx: n(d.cost),
+      AcquisitionCost: n(d.actualCost),
+      LTCGBeforelowerB1B2: n(lower),
+      FairMktValuePerShareunit: before && d.fmv31Jan2018 != null ? d.fmv31Jan2018 : 0,
+      TotFairMktValueCapAst: n(fmvTotal),
+      ExpExclCnctTransfer: n(d.charges),
+      TotalDeductions: n(ded),
+      Balance: n(d.proceeds - ded),
+      __saleDate: isoDay(d.sellDate), __purchaseDate: isoDay(d.buyDate)
+    };
+    tot.sale += row.TotSaleValue; tot.cost += row.CostAcqWithoutIndx; tot.acq += row.AcquisitionCost;
+    tot.lower += row.LTCGBeforelowerB1B2; tot.fmv += row.TotFairMktValueCapAst; tot.exp += row.ExpExclCnctTransfer;
+    tot.ded += row.TotalDeductions; tot.bal += row.Balance;
+    return row;
+  });
+  return { Schedule112ADtls: dtls, SaleValue112A: tot.sale, CostAcqWithoutIndx112A: tot.cost, AcquisitionCost112A: tot.acq,
+           LTCGBeforelowerB1B2112A: tot.lower, FairMktValueCapAst112A: tot.fmv, ExpExclCnctTransfer112A: tot.exp,
+           Deductions112A: tot.ded, Balance112A: tot.bal,
+           __note: 'One row per lot sold. __saleDate and __purchaseDate are for your checking and are dropped by the utility; the utility may also ask whether each sale was before or after 23-Jul-2024.' };
+}
+
+function scheduleAL(al){
+  al = al || {};
+  var m = al.movable || {};
+  var imm = (al.immovable || []).filter(function(x){ return n(x.amount) > 0; }).map(function(x){
+    return { Description: x.description || '', AddressAL: { ResidenceNo: x.address || '', CityOrTownOrDistrict: x.city || '',
+             StateCode: x.stateCode || undefined, CountryCode: '91', PinCode: n(x.pincode) || undefined }, Amount: n(x.amount) }; });
+  var mv = { DepositsInBank: n(m.deposits), SharesAndSecurities: n(m.shares), InsurancePolicies: n(m.insurance),
+             LoansAndAdvancesGiven: n(m.loansGiven), CashInHand: n(m.cash), JewelleryBullionEtc: n(m.jewellery),
+             ArchCollDrawPaintSulpArt: n(m.art), VehiclYachtsBoatsAircrafts: n(m.vehicles) };
+  var any = imm.length || Object.keys(mv).some(function(k){ return mv[k]; }) || n(al.liabilities);
+  if (!any) return undefined;
+  return { ImmovableDetails: imm.length ? imm : undefined, MovableAsset: mv, LiabilityInRelatAssets: n(al.liabilities),
+           __note: 'Assets at cost, as on 31 March. Element names not checked against the current schema.' };
+}
+
+function scheduleFA(fa){
+  fa = fa || {};
+  var bank = (fa.accounts || []).map(function(a){ return {
+    CountryName: a.country || '', CountryCodeExcludingIndia: a.countryCode || undefined,
+    NameOfBankInstitution: a.bank || '', AddressOfBankInstitution: a.address || '', ZipCode: a.zip || undefined,
+    ForeignAccountNumber: a.accountNo || '', OwnerStatus: a.status || 'Owner', AccOpenDate: a.opened || undefined,
+    PeakBalanceDuringPeriod: n(a.peak), ClosingBalance: n(a.closing), InterestAccrued: n(a.interest) }; });
+  var eq = (fa.holdings || []).map(function(h){ return {
+    CountryName: h.country || '', CountryCodeExcludingIndia: h.countryCode || undefined,
+    NameOfEntity: h.entity || '', AddressOfEntity: h.address || '', ZipCode: h.zip || undefined,
+    NatureOfEntity: h.nature || 'Company', DateOfAcquiringInterest: h.acquired || undefined,
+    InitialValueOfInvestment: n(h.initial), PeakBalanceDuringPeriod: n(h.peak), ClosingBalance: n(h.closing),
+    TotGrossAmtPaidCredited: n(h.income), TotGrossProceeds: n(h.proceeds) }; });
+  if (!bank.length && !eq.length) return undefined;
+  return { DetailsForiegnBank: bank.length ? bank : undefined, DtlsForeignEquityDebtInterest: eq.length ? eq : undefined,
+           __note: 'Schedule FA runs on the calendar year ending in the financial year (January to December). Tables A1 and A3 only; custodial accounts, insurance, property and other assets are added in the utility. Element names not checked against the current schema.' };
+}
+
+/* rows: result.broughtForward.rows; thisYear: result.lossesOfThisYear */
+function scheduleCFL(bf, thisYear, ay){
+  var byYear = {};
+  ((bf || {}).rows || []).forEach(function(r){
+    var y = byYear[r.ay] = byYear[r.ay] || { AssessmentYear: r.ay, HPLossCF:0, BusLossOthThanSpecLossCF:0, LossFrmSpecBusCF:0, STCGLossCF:0, LTCGLossCF:0 };
+    var k = { houseProperty:'HPLossCF', business:'BusLossOthThanSpecLossCF', speculative:'LossFrmSpecBusCF',
+              shortTermCapital:'STCGLossCF', longTermCapital:'LTCGLossCF' }[r.type];
+    y[k] += n(r.left);
+  });
+  var cur = thisYear || {};
+  var current = { AssessmentYear: ay, HPLossCF: n(cur.houseProperty), BusLossOthThanSpecLossCF: n(cur.business),
+                  LossFrmSpecBusCF: n(cur.speculative), STCGLossCF: n(cur.shortTermCapital), LTCGLossCF: n(cur.longTermCapital) };
+  var rows = Object.keys(byYear).sort().map(function(k){ return byYear[k]; });
+  var anyCur = Object.keys(current).some(function(k){ return k !== 'AssessmentYear' && current[k]; });
+  if (!rows.length && !anyCur) return undefined;
+  var total = { HPLossCF:0, BusLossOthThanSpecLossCF:0, LossFrmSpecBusCF:0, STCGLossCF:0, LTCGLossCF:0 };
+  rows.concat(anyCur ? [current] : []).forEach(function(r){ Object.keys(total).forEach(function(k){ total[k] += r[k]; }); });
+  return { CarryFwdLossDetail: rows.length ? rows : undefined, CurrentAYloss: anyCur ? current : undefined, TotalLossCFSummary: total,
+           AdjTotBFLossInBFLA: n((bf || {}).setOff),
+           __note: 'Year by year: what is left of each earlier loss after this year\u2019s set-off, then this year\u2019s own loss. Element names not checked against the current schema.' };
+}
+
+function scheduleVDA(rows){
+  if (!rows || !rows.length) return undefined;
+  var dtls = rows.map(function(r){ return { DateofAcquisition: r.buyDate || undefined, DateofTransfer: r.sellDate,
+    HeadUnderIncTaxed: 'CG', AcquisitionCost: n(r.cost), ConsidReceived: n(r.proceeds), IncomeFromVDA: n(Math.max(0, r.gain)) }; });
+  return { ScheduleVDADtls: dtls, TotIncCapGain: dtls.reduce(function(a, d){ return a + d.IncomeFromVDA; }, 0),
+           __note: 'One row per sale. A loss shows as nil: s.115BBH ignores it. Element names not checked against the current schema.' };
+}
+
 function buildITR2or3(input, result, which){
   var sal = result.salary, os = result.otherSources;
   var key = which === 'ITR-3' ? 'ITR3' : 'ITR2';
@@ -300,6 +410,11 @@ function buildITR2or3(input, result, which){
       TotalIncomeChargeableUnHP: n(result.houseProperty.net)
     },
     ScheduleCGFor23: scheduleCG(input, result),
+    Schedule112A: schedule112A(input.cgDisposals),
+    ScheduleVDA: scheduleVDA((input.vda || {}).rows),
+    ScheduleCFL: scheduleCFL(result.broughtForward, result.lossesOfThisYear, input.assessmentYear),
+    ScheduleAL: result.totalIncome > 5000000 || (input.answers || {}).totalIncomeOver50L ? scheduleAL(input.al) : undefined,
+    ScheduleFA: (input.answers || {}).hasForeignAssets ? scheduleFA(input.fa) : undefined,
     ScheduleOS: {
       IncOthThanOwnRaceHorse: {
         InterestGross: n(os.savingsInterest + os.depositInterest),
@@ -364,5 +479,6 @@ function clean(o){
   return o;
 }
 
-return { build: build, clean: clean, RETURN_SEC: RETURN_SEC };
+return { build: build, clean: clean, RETURN_SEC: RETURN_SEC,
+         schedule112A: schedule112A, scheduleAL: scheduleAL, scheduleFA: scheduleFA, scheduleCFL: scheduleCFL, scheduleVDA: scheduleVDA };
 });

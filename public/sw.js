@@ -4,7 +4,7 @@
 var CACHE = 'itr-assistant-v2';
 var SHELL = [
   './', './index.html', './app.js', './tax.js', './itr.js', './parse.js', './export.js',
-  './gains.js', './statements.js', './checks.js', './sheetpdf.js', './tools.js', './vault.js',
+  './gains.js', './statements.js', './checks.js', './sheetpdf.js', './tools.js', './vault.js', './vda.js', './i18n.js',
   './tokens.css', './themes.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './vendor/xlsx.min.js',
   './vendor/pdf.min.js', './vendor/pdf.worker.min.js'

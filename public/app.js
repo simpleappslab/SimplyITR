@@ -7,7 +7,7 @@
 'use strict';
 var T = window.TaxEngine, L = window.ITRLogic, P = window.DocParse,
     X = window.ITRExport, G = window.Gains, St = window.Statements,
-    C = window.ITRChecks, PDF = window.SheetPDF, TL = window.ITRTools, V = window.Vault;
+    C = window.ITRChecks, PDF = window.SheetPDF, TL = window.ITRTools, V = window.Vault, VDA = window.VDA;
 var fmt = L.fmt;
 var KEY = 'itr-assistant-v2';
 
@@ -24,7 +24,7 @@ function freshState(){ return {
                   ltcg112A_post23Jul2024:0, ltcg112A_pre23Jul2024:0, ltcg112_at125:0, ltcg112_at20Indexed:0, exemptions54:0 },
   otherSources: { savingsInterest:0, depositInterest:0, dividend:0, familyPension:0, lottery115BB:0, other:0, agricultural:0 },
   business: { netProfit:0, speculativeProfit:0, section:'44AD', turnoverBanking:0, turnoverCash:0, grossReceipts:0, tradeName:'', natureCode:'' },
-  vda: { netIncome:0 },
+  vda: { netIncome:0, rows:[], imported:null },
   answers: {}, deductions: {}, relief: { s89:0, s90_91:0 },
   d80c: { active:false, items:{} },
   hra: { received:0, rentPaid:0, city:'' },
@@ -138,6 +138,7 @@ function sheet(html, onOpen){
   var w = $('#sheetWrap'), body = $('#sheetBody'), done = $('#sheetDone');
   body.innerHTML = html;
   w.classList.remove('hide');
+  applyLang(w);
   function close(){ w.classList.add('hide'); done.onclick = w.onclick = null; }
   done.onclick = close;
   w.onclick = function(e){ if (e.target === w) close(); };
@@ -155,6 +156,7 @@ function dialog(o){
     ca.classList.toggle('hide', !!o.noCancel);
     ok.className = 'btn sm' + (o.danger?' danger':'');
     w.classList.remove('hide');
+    applyLang(w);
     if (o.input) setTimeout(function(){ inp.focus(); }, 60);
     function done(v){ w.classList.add('hide'); ok.onclick=ca.onclick=inp.onkeydown=w.onclick=null; res(v); }
     ok.onclick=function(){ done(o.input?(inp.value||''):true); };
@@ -204,6 +206,8 @@ function buildInput(){
   sync80C();
   var i = JSON.parse(JSON.stringify(S));
   i.age = ageFromDob(S.personal.dob);
+  i.cgDisposals = [];
+  if (S.pnl.applied && S.pnl.trades.length){ try { var sm = pnlSummary(); if (sm && sm.fifo) i.cgDisposals = sm.fifo.disposals; } catch(e){} }
   i.dueDate = T.dueDateFor(S.assessmentYear, formResult().form, S.answers.isAudit === true);
   return i;
 }
@@ -261,6 +265,8 @@ function panelsFor(stage){
     if (a.hasVDA) out.push(P_vda());
     out.push(P_other());
     if (a.hasBroughtForwardLoss) out.push(P_losses());
+    if (a.totalIncomeOver50L) out.push(P_al());
+    if (a.hasForeignAssets) out.push(P_fa());
   } else if (stage === 'pnl'){
     out.push(P_pnl());
     if (a.hasCapitalGains) out.push(P_cg());
@@ -878,9 +884,53 @@ function P_vda(){
     html: function(){
       return '<h1>Virtual digital assets</h1>'+
         '<div class="callout bad"><b>Flat 30%, and losses go nowhere</b><div>Taxed under s.115BBH with no deduction except the cost of acquisition. Losses cannot be set off against anything, including other VDA gains. 1% TDS under s.194S should appear in your AIS.</div></div>'+
-        money('vda.netIncome','Net income from VDA transfers');
+        '<div class="drop" id="vdaDrop" style="margin-bottom:var(--space-4)"><b>Import your exchange\u2019s trade history (CSV)</b>'+
+        '<span class="mut" style="font-size:12.5px">WazirX, CoinDCX, CoinSwitch, Mudrex, ZebPay and others. Download the full history from your first trade, so every sale finds its purchase. Read on this device only.</span>'+
+        '<input type="file" id="vdaFile" accept=".csv,.txt" multiple class="hide"></div>'+
+        vdaResultCard()+
+        money('vda.netIncome','Net income from VDA transfers','The total of gains on each sale. A sale at a loss counts as nil.');
     },
-    wire: bindInputs };
+    wire: function(v){
+      bindInputs(v);
+      var d = $('#vdaDrop',v), f = $('#vdaFile',v);
+      d.onclick = function(){ f.click(); };
+      f.onchange = async function(){
+        var out = [], warns = [], names = [];
+        for (var i=0;i<f.files.length;i++){
+          try { var r = VDA.parseExchangeCSV(await f.files[i].text(), f.files[i].name); out = out.concat(r.trades); warns = warns.concat(r.warnings);
+                names.push((r.exchange?r.exchange+' \u2014 ':'')+f.files[i].name); }
+          catch(e){ warns.push(f.files[i].name+': '+((e&&e.message)||'could not be read')); }
+        }
+        S.vda.imported = { trades: out.concat((S.vda.imported||{}).trades||[]), files: names.concat((S.vda.imported||{}).files||[]), warnings: warns };
+        save(); render();
+      };
+      var u = $('#btnUseVda',v);
+      if (u) u.onclick = function(){ var c = vdaComputed(); S.vda.netIncome = c.income; S.vda.rows = c.rows; S.vda.tds = c.tds;
+        prov('vda.netIncome','parsed','imported'); save(); render(); };
+      var cl = $('#btnClearVda',v);
+      if (cl) cl.onclick = function(){ S.vda.imported = null; S.vda.rows = []; save(); render(); };
+    } };
+}
+
+function vdaComputed(){
+  var im = S.vda.imported; if (!im || !im.trades.length) return null;
+  return VDA.computeVDA(im.trades.map(function(t){ return Object.assign({}, t); }), targetFyStart());
+}
+function vdaResultCard(){
+  var im = S.vda.imported; if (!im) return '';
+  var c = vdaComputed(), out = '<div class="card flat" style="margin-bottom:var(--space-4)"><h3>From '+im.files.length+' file'+(im.files.length===1?'':'s')+'</h3>'+
+    '<p class="mut" style="font-size:12.5px">'+im.files.map(esc).join(' \u00b7 ')+'</p>'+
+    im.warnings.map(function(w){ return '<div class="callout warn"><div>'+esc(w)+'</div></div>'; }).join('');
+  if (!c){ return out + '<p class="sec">No trades with a rupee price were found.</p><button class="btn quiet sm" id="btnClearVda" type="button">Clear</button></div>'; }
+  out += kvRows([['Sales this year: value',c.proceeds],['Income (gains only)',c.income],['Losses ignored under s.115BBH',c.lossIgnored],['TDS under s.194S in the file',c.tds]])+
+    (c.unmatched ? '<div class="callout warn"><b>'+c.unmatched+' sale'+(c.unmatched===1?' has':'s have')+' no matching purchase</b><div>Their cost is taken as nil, which overstates the gain. Add the file with the earlier purchases.</div></div>' : '')+
+    '<details class="acc"><summary>Sale by sale ('+c.rows.length+')</summary><div><div class="scroll-x"><table class="t"><thead><tr><th>Coin</th><th>Bought</th><th>Sold</th><th>Cost</th><th>Sale</th><th>Gain</th></tr></thead><tbody>'+
+    c.rows.slice(0,200).map(function(r){ return '<tr><td>'+esc(r.coin)+'</td><td>'+esc(r.buyDate||'?')+'</td><td>'+esc(r.sellDate)+'</td><td class="num">&#8377;'+fmt(r.cost)+'</td><td class="num">&#8377;'+fmt(r.proceeds)+'</td><td class="num">&#8377;'+fmt(r.gain)+'</td></tr>'; }).join('')+
+    '</tbody></table></div></div></details>'+
+    '<div class="row">'+(c.income !== (+S.vda.netIncome||0) ? '<button class="btn sm" id="btnUseVda" type="button">Use &#8377;'+fmt(c.income)+'</button>' : '<span class="chip done">In use</span>')+
+    '<button class="btn quiet sm" id="btnClearVda" type="button">Clear the import</button></div>'+
+    (c.tds ? '<p class="mut" style="font-size:12px;margin-top:8px">Claim the TDS from Form 26AS under taxes paid; the figure in the file is only a check.</p>' : '');
+  return out + '</div>';
 }
 
 function P_other(){
@@ -904,6 +954,69 @@ function P_other(){
         money('otherSources.agricultural','Agricultural income (exempt)','Exempt, but above \u20b95,000 it is aggregated for rate purposes.');
     },
     wire: bindInputs };
+}
+
+/* ---------------- Schedule AL and Schedule FA ---------------- */
+var AL_MOVABLE = [['deposits','Bank deposits, including savings balances'],['shares','Shares and securities'],
+  ['insurance','Insurance policies'],['loansGiven','Loans and advances given'],['cash','Cash in hand'],
+  ['jewellery','Jewellery, bullion and the like'],['art','Archaeological collections, drawings, paintings, sculpture or art'],
+  ['vehicles','Vehicles, yachts, boats and aircraft']];
+function P_al(){
+  return { id:'al', title:'Assets and liabilities',
+    recap: function(){ var t = 0; AL_MOVABLE.forEach(function(m){ t += (+S.al.movable[m[0]]||0); });
+      (S.al.immovable||[]).forEach(function(x){ t += (+x.amount||0); }); return t ? { q:'Assets disclosed', a:'\u20b9'+fmt(t) } : null; },
+    blockers: function(){ return []; },
+    html: function(){
+      return '<h1>Assets and liabilities</h1>'+
+        '<p class="sec" style="font-size:15px">Schedule AL is required once total income is over &#8377;50 lakh. Enter each asset at its cost to you, as on 31 March, not its market value.</p>'+
+        '<h3>Land and buildings</h3>'+(S.al.immovable||[]).map(function(x,i){
+          return '<div class="card flat"><div style="display:flex;justify-content:space-between"><b>Property '+(i+1)+'</b><button class="btn quiet sm" type="button" data-rmal="'+i+'">Remove</button></div>'+
+            text('al.immovable.'+i+'.description','Description','', 'Flat, plot, house')+text('al.immovable.'+i+'.address','Address','','')+
+            '<div class="grid2">'+text('al.immovable.'+i+'.city','City','','')+text('al.immovable.'+i+'.pincode','PIN code','','','inputmode="numeric" maxlength="6"')+'</div>'+
+            money('al.immovable.'+i+'.amount','Cost')+'</div>'; }).join('')+
+        '<button class="btn ghost sm" id="btnAddAl" type="button" style="margin-bottom:var(--space-4)">Add a property</button>'+
+        '<h3>Other assets</h3><div class="cols2">'+AL_MOVABLE.map(function(m){ return money('al.movable.'+m[0], m[1]); }).join('')+'</div>'+
+        money('al.liabilities','Liabilities against these assets','Home loans, loans against shares, and the like, outstanding on 31 March.');
+    },
+    wire: function(v){
+      bindInputs(v);
+      $('#btnAddAl',v).onclick = function(){ S.al.immovable.push({ description:'', amount:0 }); save(); render(); };
+      $$('[data-rmal]',v).forEach(function(b){ b.onclick = function(){ S.al.immovable.splice(+b.getAttribute('data-rmal'),1); save(); render(); }; });
+    } };
+}
+function P_fa(){
+  return { id:'fa', title:'Foreign assets',
+    recap: function(){ var n2 = (S.fa.accounts||[]).length + (S.fa.holdings||[]).length;
+      return n2 ? { q:'Foreign assets listed', a:String(n2) } : null; },
+    blockers: function(){
+      return ((S.fa.accounts||[]).length + (S.fa.holdings||[]).length) ? [] : ['List at least one foreign account or holding, or answer no to foreign assets'];
+    },
+    html: function(){
+      function acc(x,i){ return '<div class="card flat"><div style="display:flex;justify-content:space-between"><b>Account '+(i+1)+'</b><button class="btn quiet sm" type="button" data-rmfa="accounts.'+i+'">Remove</button></div>'+
+        '<div class="grid2">'+text('fa.accounts.'+i+'.country','Country','','United States')+text('fa.accounts.'+i+'.bank','Bank or institution','','')+'</div>'+
+        '<div class="grid2">'+text('fa.accounts.'+i+'.accountNo','Account number','','')+'<label class="f"><span>Opened on</span><input type="date" data-path="fa.accounts.'+i+'.opened" value="'+esc(x.opened||'')+'"></label></div>'+
+        '<div class="grid2">'+money('fa.accounts.'+i+'.peak','Highest balance in the year')+money('fa.accounts.'+i+'.closing','Balance at year end')+'</div>'+
+        money('fa.accounts.'+i+'.interest','Interest credited')+'</div>'; }
+      function hold(x,i){ return '<div class="card flat"><div style="display:flex;justify-content:space-between"><b>Holding '+(i+1)+'</b><button class="btn quiet sm" type="button" data-rmfa="holdings.'+i+'">Remove</button></div>'+
+        '<div class="grid2">'+text('fa.holdings.'+i+'.country','Country','','United States')+text('fa.holdings.'+i+'.entity','Company','','')+'</div>'+
+        '<div class="grid2">'+text('fa.holdings.'+i+'.address','Company address','','')+'<label class="f"><span>Acquired on</span><input type="date" data-path="fa.holdings.'+i+'.acquired" value="'+esc(x.acquired||'')+'"></label></div>'+
+        '<div class="grid2">'+money('fa.holdings.'+i+'.initial','Cost when acquired')+money('fa.holdings.'+i+'.peak','Highest value in the year')+'</div>'+
+        '<div class="grid2">'+money('fa.holdings.'+i+'.closing','Value at year end')+money('fa.holdings.'+i+'.income','Dividends or other income credited')+'</div>'+
+        money('fa.holdings.'+i+'.proceeds','Sale proceeds in the year')+'</div>'; }
+      return '<h1>Foreign assets</h1>'+
+        '<div class="callout warn"><b>Schedule FA uses the calendar year</b><div>For AY '+esc(S.assessmentYear)+' report what you held at any time from 1 January to 31 December '+(parseInt(S.assessmentYear.slice(0,4),10)-1)+', even with no income. Leaving out a foreign asset carries a &#8377;10 lakh penalty under the Black Money Act. Convert at the SBI telegraphic transfer buying rate on the relevant date.</div></div>'+
+        '<h3>Foreign bank accounts</h3>'+(S.fa.accounts||[]).map(acc).join('')+
+        '<button class="btn ghost sm" id="btnAddFaA" type="button" style="margin-bottom:var(--space-4)">Add an account</button>'+
+        '<h3>Shares and other equity abroad, such as RSUs and ESPP</h3>'+(S.fa.holdings||[]).map(hold).join('')+
+        '<button class="btn ghost sm" id="btnAddFaH" type="button">Add a holding</button>'+
+        '<p class="mut" style="font-size:12.5px;margin-top:var(--space-4)">Custodial accounts, insurance, property and other foreign assets are added in the utility.</p>';
+    },
+    wire: function(v){
+      bindInputs(v);
+      $('#btnAddFaA',v).onclick = function(){ S.fa.accounts.push({}); save(); render(); };
+      $('#btnAddFaH',v).onclick = function(){ S.fa.holdings.push({}); save(); render(); };
+      $$('[data-rmfa]',v).forEach(function(b){ b.onclick = function(){ var p2=b.getAttribute('data-rmfa').split('.'); S.fa[p2[0]].splice(+p2[1],1); save(); render(); }; });
+    } };
 }
 
 /* ---------------- losses from earlier years ---------------- */
@@ -1619,9 +1732,14 @@ function validate(r, fr, cmp){
   if (S.filingType==='BELATED' && S.regimeChoice==='old') add('bad','Old regime chosen on a belated return','Section 115BAC(6) does not allow it.');
   if (S.filingType==='BELATED' && !S.taxesPaid.lateFee234F && r.totalIncome>500000) add('warn','No late fee entered on a belated return','\u20b95,000 under s.234F applies above \u20b95 lakh of total income.');
   if (r.amountPayable>0) add('warn','\u20b9'+fmt(r.amountPayable)+' still payable','Pay it as self-assessment tax before filing and enter the challan.');
-  if (S.answers.hasForeignAssets) add('warn','Schedule FA is not in the export','Fill it in the utility. Every foreign account and holding, even with no income. Omission carries a \u20b910 lakh penalty.');
-  if (r.totalIncome>5000000) add('warn','Schedule AL is required','Total income is above \u20b950 lakh, so assets and liabilities must be disclosed.');
-  if (S.answers.hasCapitalGains) add('warn','Capital gains need scrip-wise detail','The export carries totals only. The utility wants ISIN, dates and, for shares held before 1 February 2018, the FMV on 31 January 2018.');
+  if (S.answers.hasForeignAssets) add('warn','Check Schedule FA in the utility','Bank accounts and foreign shares go into the export. Custodial accounts, insurance, property and other assets are added there. Omission carries a \u20b910 lakh penalty.');
+  if (r.totalIncome>5000000 && !S.answers.totalIncomeOver50L) add('bad','Schedule AL is required','Total income is above \u20b950 lakh. Answer yes to that disclosure, then enter assets and liabilities.');
+  if (S.answers.hasCapitalGains){
+    var lots = 0; try { lots = buildInput().cgDisposals.filter(function(d){ return /^ltcg112A/.test(d.bucket); }).length; } catch(e){}
+    if (lots) add('ok','Schedule 112A carries '+lots+' lot'+(lots===1?'':'s')+' sold','Check the ISIN on each row in the utility.');
+    else if ((+S.capitalGains.ltcg112A_post23Jul2024||0) || (+S.capitalGains.ltcg112A_pre23Jul2024||0))
+      add('warn','Long-term equity gains have no share-by-share rows','They come from a broker tradebook import. With a Tax P&L or figures typed in, fill Schedule 112A in the utility.');
+  }
   if (S.deductions.s80G>0) add('warn','80G needs donee details','Name, address, PAN and the 80G registration number of each donee.');
   if (S.relief.s89>0) add('warn','Form 10E must be filed first','Relief under s.89 is disallowed outright if Form 10E is not on the portal before the return.');
   return c;
@@ -1740,7 +1858,7 @@ function P_export(){
       var partial = fr.form==='ITR-2' || fr.form==='ITR-3';
       return '<h1>Export</h1>'+
         '<div class="callout '+(partial?'warn':'info')+'">'+
-        (partial ? '<b>'+esc(fr.form)+' export is partial</b><div>Personal details, salary, house property, other sources, Chapter VI-A and the tax computation are filled. Schedule CG carries totals but not scrip-wise rows, and Schedule AL, FA, FSI, TR and CFL are not generated. Import this as a head start, then complete it in the utility.</div>'
+        (partial ? '<b>'+esc(fr.form)+' export is partial</b><div>Personal details, salary, house property, other sources, Chapter VI-A and the tax computation are filled, with Schedule 112A row by row from an imported tradebook, and Schedules AL, FA (bank accounts and shares), CFL and VDA where they apply. FSI and TR are not generated, and the names used for AL, FA, CFL and VDA could not be checked against the latest schema. Import this as a head start; the utility will flag anything it does not accept.</div>'
          : '<b>'+esc(fr.form)+' export</b><div>Built to the shape the offline utility expects. Import it, let the utility validate, and fix whatever it flags.</div>')+'</div>'+
         '<div class="callout bad"><b>Check every figure before you upload</b><div>This JSON is generated from what you entered and from best-effort parsing of your documents. The schema also changes between utility releases. You are the one signing the verification.</div></div>'+
         '<div class="row"><button class="btn" id="btnJson" type="button">Save ITR JSON</button>'+
@@ -2234,7 +2352,7 @@ function renderBoard(){
 /* ============================================================
    Stage view
    ============================================================ */
-var WIDE_PANELS = { losses:1, compute:1, review:1, export:1, pnl:1, docs:1, advice:1, deductions:1, disclosures:1, cg:1 };
+var WIDE_PANELS = { vda:1, losses:1, al:1, fa:1, compute:1, review:1, export:1, pnl:1, docs:1, advice:1, deductions:1, disclosures:1, cg:1 };
 /* Every answer this stage already holds, as chips you can click to go back to. */
 function stageRecap(){
   var panels = panelsFor(S.stage), cur = panels[S.step], out = [];
@@ -2407,10 +2525,30 @@ function render(){
   var bb = $('#btnBoard');
   bb.classList.toggle('hide', S.view==='board');
   bb.onclick = function(){ S.view='board'; S.stage=null; S.justFinished=null; save(); render(); window.scrollTo(0,0); };
+  applyLang();
+}
+
+/* ---------------- language ---------------- */
+var LANG_KEY = 'simplyitr-lang';
+function lang(){ try { return localStorage.getItem(LANG_KEY) === 'hi' ? 'hi' : 'en'; } catch(e){ return 'en'; } }
+function applyLang(root){
+  if (!window.I18N) return;
+  var l = lang(); I18N.setLang(l);
+  document.documentElement.lang = l;
+  var b = $('#btnLang');
+  if (b){ b.textContent = l === 'hi' ? 'English' : '\u0939\u093f\u0928\u094d\u0926\u0940';
+          b.setAttribute('lang', l === 'hi' ? 'en' : 'hi');
+          b.title = l === 'hi' ? 'View in English' : '\u0939\u093f\u0928\u094d\u0926\u0940 \u092e\u0947\u0902 \u0926\u0947\u0916\u0947\u0902'; }
+  if (l === 'hi') I18N.translate(root || document.body);
 }
 
 $('#ayPill').onclick = function(){ goStage('you'); };
 $('#btnTheme').onclick = function(){ themePicker(); };
+$('#btnLang').onclick = function(){
+  var to = lang()==='hi' ? 'en' : 'hi';
+  try { localStorage.setItem(LANG_KEY, to); } catch(e){}
+  if (to === 'en') location.reload(); else render();     /* fixed labels were translated in place */
+};
 load();
 if (!hasDraft()){ S.view='stage'; S.stage='you'; S.step=0; }
 render();
