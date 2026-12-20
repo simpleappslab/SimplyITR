@@ -1,16 +1,37 @@
 {
-  "name": "ITR filing assistant",
-  "short_name": "ITR assistant",
-  "description": "Prepare your income tax return for AY 2026-27 from Form 16 and AIS, fully in your browser.",
-  "start_url": "./",
+  "name": "ITR Assistant — Indian income-tax return",
+  "short_name": "ITR Assistant",
+  "description": "Offline-first assistant that reads your Form 16, AIS and 26AS on your own device, picks the right ITR form, compares tax regimes and exports a portal-ready JSON.",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0b0b0b",
+  "orientation": "portrait-primary",
+  "background_color": "#EDF0F5",
+  "theme_color": "#2A3F6E",
+  "categories": [
+    "finance",
+    "productivity",
+    "utilities"
+  ],
+  "lang": "en-IN",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ]
 }

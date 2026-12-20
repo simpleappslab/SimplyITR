@@ -1,8 +1,0 @@
-{"aisData":{"partB":{"sftInformation":[
- {"informationCode":"SFT-016(SB)","informationDescription":"Interest from savings bank","informationSource":"HDFC BANK","amount":"8,450"},
- {"informationCode":"SFT-005","informationDescription":"Interest from deposit","informationSource":"SBI","amount":"42000"},
- {"informationCode":"SFT-015","informationDescription":"Dividend","informationSource":"INFY","amount":"3200"},
- {"informationCode":"SFT-017","informationDescription":"Sale of securities and units of mutual fund","informationSource":"CAMS","amount":"250000"}],
- "tdsInformation":[
- {"informationCode":"TDS-192","informationDescription":"Salary received (Section 192)","informationSource":"ACME SOFTWARE (BLRA12345C)","amountPaid":"1800000","taxDeducted":"108000"},
- {"informationCode":"TDS-194A","informationDescription":"Interest other than Interest on securities","informationSource":"SBI","amountPaid":"42000","taxDeducted":"4200"}]}}}

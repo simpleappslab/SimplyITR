@@ -1,20 +1,15 @@
 {
-  "name": "itr-tool",
+  "name": "itr-assistant",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Offline-first assistant for filing an Indian income-tax return",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "serve": "python3 -m http.server 8080 --directory public"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^4.10.38"
-  },
+  "license": "MIT",
+  "dependencies": {},
   "type": "module",
-  "devDependencies": {
-    "xlsx": "^0.18.5"
-  }
+  "devDependencies": {}
 }
