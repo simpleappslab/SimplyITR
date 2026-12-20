@@ -1,0 +1,12 @@
+{"personalInfo":{"pan":"ABCPK1234F","assesseeName":{"firstName":"RAVI","middleName":"SHANKAR","surNameOrOrgName":"KUMAR"},"dob":"1990-05-14",
+ "address":{"residenceNo":"12","roadOrStreet":"MG Road","localityOrArea":"Ashok Nagar","cityOrTownOrDistrict":"Bengaluru","stateCode":"14","pinCode":560001,"emailAddress":"ravi@example.com","mobileNo":"9999999999"}},
+ "bankAccountDtls":{"addtnlBankDetails":[
+   {"ifscCode":"ICIC0000002","bankName":"ICICI Bank","bankAccountNo":"000101234567","accountType":"SB","useForRefund":"false"},
+   {"ifscCode":"HDFC0000001","bankName":"HDFC Bank","bankAccountNo":"50100012345678","accountType":"SB","useForRefund":"true"}]},
+ "tdsOnSalaries":{"tdsOnSalary":[
+   {"employerOrDeductorOrCollectDetl":{"tan":"BLRA12345C","employerOrDeductorOrCollecterName":"ACME SOFTWARE","pan":"AAACA1234A"},"incChrgSal":1800000,"totalTDSSal":108000},
+   {"employerOrDeductorOrCollectDetl":{"tan":"BLRB54321D","employerOrDeductorOrCollecterName":"BETA LABS"},"incChrgSal":200000,"totalTDSSal":12000}]},
+ "tdsOnOthThanSals":{"tdsOnOthThanSal":[{"tanOfDeductor":"MUMH01234A","amtPaid":42000,"totTDSOnAmtPaid":4200,"claimOutOfTotTDSOnAmtPaid":4200}]},
+ "taxPayments":{"taxPayment":[{"bsrCode":"0510308","dateDep":"2025-12-14","srlNoOfChaln":"12345","amt":15000},
+                              {"bsrCode":"0510308","dateDep":"2026-06-20","srlNoOfChaln":"22345","amt":3000}]},
+ "othersInc":{"othersIncDtlsOthSrc":[{"othSrcNatureDesc":"SAV","othSrcOthAmount":8200},{"othSrcNatureDesc":"IFD","othSrcOthAmount":42000},{"othSrcNatureDesc":"DIV","othSrcOthAmount":3500}]}}

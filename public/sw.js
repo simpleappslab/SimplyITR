@@ -1,10 +1,10 @@
 /* ITR Assistant service worker — offline shell.
    Cache-first for the app's own files so the tool works with no network.
    Never caches anything the user loads; their documents never reach here. */
-var CACHE = 'itr-assistant-v1';
+var CACHE = 'itr-assistant-v2';
 var SHELL = [
   './', './index.html', './app.js', './tax.js', './itr.js', './parse.js', './export.js',
-  './gains.js', './statements.js',
+  './gains.js', './statements.js', './checks.js', './sheetpdf.js',
   './tokens.css', './themes.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   './vendor/xlsx.min.js',
   './vendor/pdf.min.js', './vendor/pdf.worker.min.js'

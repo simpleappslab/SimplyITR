@@ -74,7 +74,7 @@ do, and HTTPS or localhost is needed for the service worker and the install prom
 
 ```
 npm run serve      # http://localhost:8080
-npm test           # 25 tests: engines, form chooser, every palette, landing page
+npm test           # 54 tests: engines, form chooser, review fixes, every palette, landing page
 ```
 
 Pushing to `main` runs the tests and, if they pass, deploys `public/` to GitHub Pages.
@@ -108,13 +108,15 @@ Verify against the ITD utility before filing. A calculation tool, not tax advice
 
 ## Tests
 
-`npm test` runs 25 tests under `tests/`:
+`npm test` runs 54 tests under `tests/`:
 
 - **engines.test.mjs** runs the two assertion suites (`tax-suite.cjs`, `gains-suite.cjs`)
   and fails if either reports a failure or shrinks. 76 assertions between them, checked
   against published worked examples.
 - **form.test.mjs** pins the ITR form chooser, whose failure mode is silent: the wrong
   form still produces a number.
+- **fixes.test.mjs** pins the fourteen bugs found in the December 2026 review, one
+  test each: VDA tax, loss set-off, regime and residency rules, due dates, 234B, FIFO charges.
 - **themes.test.mjs** asserts fifteen contrast pairs across all seven palettes in both
   modes. Adding a palette means adding a seed and running this, not auditing by eye.
 - **landing.test.mjs** checks that the landing page loads nothing from another site and
