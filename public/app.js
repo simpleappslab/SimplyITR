@@ -7,12 +7,12 @@
 'use strict';
 var T = window.TaxEngine, L = window.ITRLogic, P = window.DocParse,
     X = window.ITRExport, G = window.Gains, St = window.Statements,
-    C = window.ITRChecks, PDF = window.SheetPDF;
+    C = window.ITRChecks, PDF = window.SheetPDF, TL = window.ITRTools, V = window.Vault;
 var fmt = L.fmt;
 var KEY = 'itr-assistant-v2';
 
 /* ---------------- state ---------------- */
-var S = {
+function freshState(){ return {
   view: 'board', stage: null, step: 0, started: false,
   assessmentYear: '2026-27', filingType: 'ORIGINAL', residentialStatus: 'RES',
   personal: { name:'', pan:'', dob:'', fatherName:'', aadhaar:'', email:'', mobile:'',
@@ -33,12 +33,55 @@ var S = {
   regimeChoice: 'auto', computeInterest: false, monthsAfterDueDate: 0, deferredAdvanceTax: false,
   docs: [], ais: null, form16s: [], as26: null, prefill: null, provenance: {},
   pnl: { trades: [], computed: [], fmv: {}, sources: [], applied: false, pending: null, lastError: '' },
+  broughtForwardLosses: [],
+  updatedReturn: { refundReceived:0 },
+  itru: { ay:'', taxAndInterest:0, paid:0, refund:0 },
+  plan: { growth:8, extra80C:0, extraNps:0, extra80D:0, employerNps:0 },
+  notice: { pick:'', read:null },
+  al: { immovable: [], movable: {}, liabilities: 0 },
+  fa: { accounts: [], holdings: [] },
+  tool: null,
   visited: {}
-};
+}; }
+var S = freshState();
 
-function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} }
-function load(){ try{ var r = localStorage.getItem(KEY); if (r) deepMerge(S, JSON.parse(r)); }catch(e){} }
-function hasDraft(){ try{ return !!localStorage.getItem(KEY); }catch(e){ return false; } }
+/* ---------------- family profiles ----------------
+   Each person's return is its own draft. "self" keeps the original key so
+   an existing draft carries over untouched. */
+var PROFILES_KEY = 'simplyitr-profiles';
+function profiles(){
+  try { var r = JSON.parse(localStorage.getItem(PROFILES_KEY) || 'null'); if (r && r.list && r.list.length) return r; } catch(e){}
+  return { current:'self', list:[{ id:'self', label:'Me' }] };
+}
+function saveProfiles(r){ try{ localStorage.setItem(PROFILES_KEY, JSON.stringify(r)); }catch(e){} }
+function storeKey(id){ id = id || profiles().current; return id === 'self' ? KEY : KEY + ':' + id; }
+function currentProfile(){ var r = profiles(); return r.list.filter(function(p){ return p.id === r.current; })[0] || r.list[0]; }
+function switchProfile(id){
+  save();
+  var r = profiles(); r.current = id; saveProfiles(r);
+  S = freshState(); load();
+  if (!hasDraft()){ S.view='stage'; S.stage='you'; S.step=0; }
+  else { S.view='board'; S.stage=null; }
+  render(); window.scrollTo(0,0);
+}
+function addProfile(label){
+  var r = profiles(), id = 'p' + Date.now().toString(36);
+  r.list.push({ id:id, label: String(label).slice(0,40) }); saveProfiles(r);
+  switchProfile(id);
+}
+function removeProfile(id){
+  if (id === 'self') return;
+  var r = profiles();
+  try { localStorage.removeItem(storeKey(id)); } catch(e){}
+  r.list = r.list.filter(function(p){ return p.id !== id; });
+  if (r.current === id) r.current = 'self';
+  saveProfiles(r);
+  S = freshState(); load(); render();
+}
+
+function save(){ try{ localStorage.setItem(storeKey(), JSON.stringify(S)); }catch(e){} }
+function load(){ try{ var r = localStorage.getItem(storeKey()); if (r) deepMerge(S, JSON.parse(r)); }catch(e){} }
+function hasDraft(){ try{ return !!localStorage.getItem(storeKey()); }catch(e){ return false; } }
 function deepMerge(t, s){
   Object.keys(s||{}).forEach(function(k){
     if (s[k] && typeof s[k]==='object' && !Array.isArray(s[k]) && t[k] && typeof t[k]==='object' && !Array.isArray(t[k])) deepMerge(t[k], s[k]);
@@ -217,6 +260,7 @@ function panelsFor(stage){
     if (a.hasBusiness || a.hasFnO || a.isPartnerInFirm) out.push(P_business());
     if (a.hasVDA) out.push(P_vda());
     out.push(P_other());
+    if (a.hasBroughtForwardLoss) out.push(P_losses());
   } else if (stage === 'pnl'){
     out.push(P_pnl());
     if (a.hasCapitalGains) out.push(P_cg());
@@ -862,6 +906,51 @@ function P_other(){
     wire: bindInputs };
 }
 
+/* ---------------- losses from earlier years ---------------- */
+function bfYears(){
+  var y = parseInt(S.assessmentYear.slice(0,4),10), out = [];
+  for (var k = 1; k <= 8; k++){ var a = y - k; out.push(a+'-'+String(a+1).slice(2)); }
+  return out;
+}
+function P_losses(){
+  return { id:'losses', title:'Losses from earlier years',
+    recap: function(){
+      var t = 0; (S.broughtForwardLosses||[]).forEach(function(r){ T.BF_TYPES.forEach(function(x){ t += (+r[x.key]||0); }); });
+      return t ? { q:'Losses brought forward', a:'\u20b9'+fmt(t) } : null;
+    },
+    blockers: function(){
+      var bad = (S.broughtForwardLosses||[]).filter(function(r){ return !r.ay; }).length;
+      return bad ? ['Pick the year for every loss you entered'] : [];
+    },
+    html: function(){
+      var cmp = comparison(), r = chosen(cmp), bf = r.broughtForward || { rows:[], expired:[] };
+      var rows = S.broughtForwardLosses || [];
+      var out = '<h1>Losses from earlier years</h1>'+
+        '<p class="sec" style="font-size:15px;max-width:700px">Copy these from Schedule CFL of last year\u2019s return: the amount still unabsorbed from each year. They are set off against this year\u2019s income, oldest first, and whatever is left carries on.</p>'+
+        '<div class="callout info" style="max-width:700px"><b>What each loss can be set against</b><div>House property: house-property income only, for 8 years. Business: business income, never salary, for 8 years. Speculative (intraday): speculative profit only, for 4 years. Short-term capital loss: any capital gain, for 8 years. Long-term capital loss: long-term gains only, for 8 years. Only house-property loss survives a late return; the others needed the original return filed on time.</div></div>';
+      if (r.regime === 'new') out += '<div class="callout warn" style="max-width:700px"><b>House-property loss stays carried forward under the new regime</b><div>The department\u2019s guidance is that a taxpayer under s.115BAC cannot set off house-property losses, so any entered here is carried on, not used.</div></div>';
+      out += rows.map(function(row, i){
+        return '<div class="card flat"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 style="margin:0">Loss '+(i+1)+'</h3>'+
+          '<button class="btn quiet sm" type="button" data-rmbf="'+i+'">Remove</button></div>'+
+          selectF('broughtForwardLosses.'+i+'.ay','Assessment year the loss arose in',[['','Select']].concat(bfYears().map(function(y){ return [y,'AY '+y]; })))+
+          '<div class="cols2">'+T.BF_TYPES.map(function(t){ return money('broughtForwardLosses.'+i+'.'+t.key, t.label); }).join('')+'</div></div>';
+      }).join('')+
+      '<button class="btn ghost sm" id="btnAddBf" type="button" style="margin:6px 0 var(--space-4)">Add a year</button>';
+      if (bf.rows.length || bf.expired.length){
+        out += '<div class="card"><h3>How they are used this year ('+(r.regime==='new'?'new':'old')+' regime)</h3><div class="scroll-x"><table class="t"><thead><tr><th>Year</th><th>Loss</th><th>Brought forward</th><th>Set off</th><th>Left</th></tr></thead><tbody>'+
+          bf.rows.map(function(x){ return '<tr><td>AY '+esc(x.ay)+'</td><td>'+esc(x.label)+'</td><td class="num">&#8377;'+fmt(x.amount)+'</td><td class="num">&#8377;'+fmt(x.setOff)+'</td><td class="num">&#8377;'+fmt(x.left)+'<br><span class="mut" style="font-size:11px">last year AY '+esc(x.lastAY)+'</span></td></tr>'; }).join('')+
+          bf.expired.map(function(x){ return '<tr class="sub"><td>AY '+esc(x.ay)+'</td><td>'+esc(x.label)+'</td><td class="num">&#8377;'+fmt(x.amount)+'</td><td colspan="2">Lapsed after AY '+esc(x.lastAY)+'</td></tr>'; }).join('')+
+          '</tbody></table></div></div>';
+      }
+      return out;
+    },
+    wire: function(v){
+      bindInputs(v);
+      $('#btnAddBf',v).onclick = function(){ S.broughtForwardLosses.push({ ay:'' }); save(); render(); };
+      $$('[data-rmbf]',v).forEach(function(b){ b.onclick = function(){ S.broughtForwardLosses.splice(+b.getAttribute('data-rmbf'),1); save(); render(); }; });
+    } };
+}
+
 /* ---------------- import P&L ---------------- */
 function pnlSummary(){
   var Pn = S.pnl;
@@ -1344,6 +1433,7 @@ function P_paid(){
           selectF('deferredAdvanceTax','Advance tax was paid late or short',[['false','No'],['true','Yes']]) : '')+
         money('taxesPaid.lateFee234F','Late filing fee u/s 234F','\u20b95,000, or \u20b91,000 if total income is up to \u20b95 lakh. Nil if you are filing on time.')+
         '</div>'+
+        (S.filingType==='UPDATED' ? updatedReturnCard(r) : '')+
         '<div class="card"><h3>Where that leaves you</h3>'+
         kvRows([['Net tax liability',r.netTaxLiability],['Total tax paid',r.taxesPaid.total],
                 ['Interest u/s 234A',r.interest.s234A],['Interest u/s 234B',r.interest.s234B],
@@ -1360,6 +1450,17 @@ function P_paid(){
     } };
 }
 
+/* An updated return carries additional tax under s.140B. */
+function updatedReturnCard(r){
+  var ur = r.updatedReturn || {};
+  if (ur.outOfTime) return '<div class="card"><div class="callout bad"><b>Too late for an updated return</b><div>An updated return can be filed only within 48 months of the end of the assessment year. For AY '+esc(S.assessmentYear)+' that window has closed.</div></div></div>';
+  return '<div class="card"><h3>Updated return: additional tax</h3>'+
+    '<p class="sec" style="font-size:13px">Under s.140B you pay '+Math.round(ur.rate*100)+'% more on the tax and interest still due, because today falls in the window ending '+fmtDate(ur.bandEnds||ur.lastDate)+'. The rate is 25% within 12 months of the end of the assessment year, 50% within 24, 60% within 36 and 70% within 48.</p>'+
+    money('updatedReturn.refundReceived','Refund already received for this year','A refund paid on the earlier return is added back, with its interest.')+
+    kvRows([['Tax and interest still due',ur.base],['Additional tax at '+Math.round(ur.rate*100)+'%',ur.additionalTax]])+
+    '<div class="callout warn" style="margin-top:10px"><b>Pay before you file</b><div>Pay the whole amount as self-assessment tax, enter the challan above, then file with section 139(8A) and fill Schedule ITR-U. The last date for this year is '+fmtDate(ur.lastDate)+'.</div></div></div>';
+}
+
 /* ---------------- review stage ---------------- */
 function P_compute(){
   return { id:'compute', title:'Computation',
@@ -1371,7 +1472,8 @@ function P_compute(){
       var out = comparePanel(cmp)+'<div class="card"><div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:10px">'+
         '<h2 style="margin:0">Computation</h2><span class="mut" style="font-size:12.5px">'+esc(r.regimeLabel)+'</span></div>'+
         '<div class="scroll-x"><table class="t"><tbody>';
-      var s=r.salary;
+      var s=r.salary, bfUsed={ houseProperty:0, business:0, speculative:0, shortTermCapital:0, longTermCapital:0 };
+      ((r.broughtForward||{}).rows||[]).forEach(function(x){ bfUsed[x.type] += x.setOff; });
       if (s.gross){
         out += row('<b>Salaries</b>',null);
         out += row('Gross salary',s.gross,'sub');
@@ -1385,12 +1487,15 @@ function P_compute(){
         r.houseProperty.rows.forEach(function(x,i){ out += row('Property '+(i+1)+' ('+x.type+')',x.income,'sub'); });
         if (r.houseProperty.lossCarriedForward) out += row(r.regime==='new' ? 'Loss carried forward (no set-off under the new regime)' : 'Loss carried forward (set-off capped at \u20b92,00,000)',-r.houseProperty.lossCarriedForward,'sub');
         out += row('Income from house property',r.houseProperty.net);
+        if (bfUsed.houseProperty) out += row('Less: house-property loss of earlier years',-bfUsed.houseProperty,'sub');
       }
       if (r.businessIncome) out += row('Profits and gains of business or profession',r.businessIncome);
+      if (bfUsed.business || bfUsed.speculative) out += row('Less: business loss of earlier years',-(bfUsed.business+bfUsed.speculative),'sub');
       if (r.lossesCarriedForward && r.lossesCarriedForward.speculative) out += row('Intraday loss carried forward (speculative, s.73)',-r.lossesCarriedForward.speculative,'sub');
       if (r.capitalGains.buckets.length){
         out += row('<b>Capital gains</b>',null);
         r.capitalGains.buckets.forEach(function(b){ out += row(esc(b.label),b.amount,'sub'); });
+        if (bfUsed.shortTermCapital || bfUsed.longTermCapital) out += row('<span class="mut">After capital losses of earlier years: &#8377;'+fmt(bfUsed.shortTermCapital+bfUsed.longTermCapital)+'</span>',null,'sub');
         if (r.capitalGains.exempt112A) out += row('Less: exemption u/s 112A',-r.capitalGains.exempt112A,'sub');
         if (r.capitalGains.exemptions54) out += row('Less: exemption u/s 54 / 54EC / 54F',-r.capitalGains.exemptions54,'sub');
         out += row('Income from capital gains',r.capitalGains.total);
@@ -1425,6 +1530,11 @@ function P_compute(){
       if (r.relief) out += row('Less: relief u/s 89 / 90 / 91',-r.relief);
       out += row('<b>Net tax liability</b>',r.netTaxLiability,'tot');
       out += row('Less: TDS, TCS, advance and self-assessment tax',-r.taxesPaid.total);
+      if (r.updatedReturn){
+        var ur = r.updatedReturn;
+        if (ur.refundAddedBack) out += row('Add: refund already received',ur.refundAddedBack);
+        out += row('Additional tax u/s 140B'+(ur.rate!=null?' @ '+Math.round(ur.rate*100)+'% of &#8377;'+fmt(ur.base):''),ur.additionalTax);
+      }
       if (r.interest.s234A) out += row('Interest u/s 234A',r.interest.s234A);
       if (r.interest.s234B) out += row('Interest u/s 234B',r.interest.s234B);
       if (r.interest.s234C) out += row('Interest u/s 234C',r.interest.s234C);
@@ -1580,6 +1690,7 @@ function computationSheet(r, cmp, fr){
   if (r.capitalGains.total) line('Capital gains', r.capitalGains.total);
   if (r.vdaIncome) line('Virtual digital assets u/s 115BBH', r.vdaIncome);
   if (r.otherSources.normalTotal) line('Income from other sources', r.otherSources.normalTotal - r.familyPensionDeduction);
+  if (r.broughtForward && r.broughtForward.setOff) line('  (after losses of earlier years set off: Rs. '+fmt(r.broughtForward.setOff)+')', null);
   rule(); line('GROSS TOTAL INCOME', r.grossTotalIncome); rule();
   Object.keys(r.deductions.items||{}).forEach(function(k){ if (k.indexOf('__')===0) return;
     line('  '+k.replace(/^s/,'Section '), -r.deductions.items[k]); });
@@ -1598,6 +1709,10 @@ function computationSheet(r, cmp, fr){
   if (r.interest.s234B) line('Interest u/s 234B', r.interest.s234B);
   if (r.interest.s234C) line('Interest u/s 234C', r.interest.s234C);
   if (r.lateFee234F) line('Late fee u/s 234F', r.lateFee234F);
+  if (r.updatedReturn){
+    if (r.updatedReturn.refundAddedBack) line('Add: refund already received', r.updatedReturn.refundAddedBack);
+    line('Additional tax u/s 140B @ '+Math.round((r.updatedReturn.rate||0)*100)+'%', r.updatedReturn.additionalTax);
+  }
   rule(); line(r.refundDue>0?'REFUND DUE':'AMOUNT PAYABLE', r.refundDue>0?r.refundDue:r.amountPayable); rule();
   L1.push(''); L1.push('Regime comparison');
   line('  Old regime net tax', cmp.old.netTaxLiability);
@@ -1659,8 +1774,254 @@ function P_export(){
         var yes = await dialog({ title:'Erase everything?',
           body:'Your PAN, income figures, deductions and bank details are removed from this device. This cannot be undone.',
           okLabel:'Erase everything', cancelLabel:'Keep it', danger:true });
-        if (yes){ localStorage.removeItem(KEY); location.reload(); } };
+        if (yes){ localStorage.removeItem(storeKey()); location.reload(); } };
     } };
+}
+
+/* ============================================================
+   Tools beside the return
+   ============================================================ */
+var TOOLS = [
+  ['itru',    'Updated return (ITR-U)', 'Left out income in an earlier year? The extra 25% to 70% tax, and the last date.'],
+  ['plan',    'Plan next year',         'Next year\u2019s tax under both regimes, advance-tax dates, and room left to save.'],
+  ['notices', 'Notice helper',          'Read a notice or intimation: what it means, the deadline and how to reply.'],
+  ['pack',    'CA review pack',         'One PDF of the whole return to send to a chartered accountant or keep.'],
+  ['backup',  'Backup and family',      'A password-protected backup, and a separate return for each person.']
+];
+function openTool(id){ S.view='tool'; S.tool=id; save(); render(); window.scrollTo(0,0); }
+
+function renderTool(){
+  var v = h('<div class="narrow"></div>'), id = S.tool;
+  var fn = { itru:T_itru, plan:T_plan, notices:T_notices, pack:T_pack, backup:T_backup }[id];
+  if (!fn){ S.view='board'; return renderBoard(); }
+  var t = fn();
+  if (t.wide) v.className = '';
+  v.innerHTML = t.html;
+  if (t.wire) t.wire(v);
+  return v;
+}
+
+/* ---- updated return for an earlier year ---- */
+function itruYears(){
+  var y = new Date().getFullYear(), out = [];
+  for (var a = y - 5; a <= y; a++){
+    var ay = a+'-'+String(a+1).slice(2), r = T.itruRate(ay);
+    if (r) out.push({ ay:ay, rate:r.rate, lastDate:r.lastDate });
+  }
+  return out;
+}
+function T_itru(){
+  var years = itruYears(), u = S.itru;
+  if (!u.ay || !years.some(function(y){ return y.ay===u.ay; })) u.ay = years.length ? years[0].ay : '';
+  var res = u.ay ? T.itruCompute({ ay:u.ay, taxAndInterest:u.taxAndInterest, paid:u.paid, refund:u.refund }) : null;
+  var html = '<h1>Fix an earlier year with an updated return</h1>'+
+    '<p class="sec" style="font-size:15px">If an earlier return left out income, or you never filed, an updated return under s.139(8A) lets you add it within 48 months of the end of that assessment year. You pay extra tax under s.140B for the delay.</p>'+
+    selectF('itru.ay','Assessment year to update', years.map(function(y){ return [y.ay, 'AY '+y.ay+' \u00b7 '+Math.round(y.rate*100)+'% extra today']; }))+
+    money('itru.taxAndInterest','Tax and interest on the updated income','Work out the tax for that year on the corrected income, with interest under s.234A, 234B and 234C. Leave out the late fee.')+
+    money('itru.paid','Tax already credited for that year','TDS, TCS, advance tax and self-assessment tax already paid.')+
+    money('itru.refund','Refund already received for that year','Added back, since an updated return cannot keep a refund.');
+  if (res) html += '<div class="card"><h3>What you would pay</h3>'+
+    kvRows([['Tax and interest still due', res.aggregate], ['Additional tax at '+Math.round(res.rate*100)+'%', res.additional], ['Pay before filing', res.payable]])+
+    '<p class="mut" style="font-size:12.5px;margin-top:8px">This rate holds until '+fmtDate(res.bandEnds)+'. The last date to file for AY '+esc(u.ay)+' is '+fmtDate(res.lastDate)+'.</p></div>';
+  html += '<div class="card"><h3>The rates</h3><div class="kv"><span>Within 12 months of the end of the assessment year</span><b>25%</b></div>'+
+    '<div class="kv"><span>Within 24 months</span><b>50%</b></div><div class="kv"><span>Within 36 months</span><b>60%</b></div><div class="kv"><span>Within 48 months</span><b>70%</b></div></div>'+
+    '<div class="card"><h3>When you cannot file one</h3><ul class="sec" style="font-size:13px;line-height:21px;padding-left:18px;margin:0">'+
+    '<li>It would lower your tax or raise a refund.</li><li>It is a loss return, or it reduces a loss already claimed.</li>'+
+    '<li>A search, survey or requisition has begun for that year.</li><li>An assessment or reassessment is pending or done for that year.</li>'+
+    '<li>An updated return has already been filed for that year.</li></ul></div>'+
+    '<div class="card"><h3>Steps</h3><ol class="sec" style="font-size:13px;line-height:21px;padding-left:18px;margin:0">'+
+    '<li>Pay the amount above as self-assessment tax (minor head 300) for that assessment year.</li>'+
+    '<li>File the return for that year under section 139(8A) and fill Schedule ITR-U with the reason and the challan.</li>'+
+    '<li>E-verify within 30 days.</li></ol></div>';
+  return { html: html, wire: bindInputs };
+}
+
+/* ---- next year ---- */
+function T_plan(){
+  var pr = TL.projectNextYear(buildInput(), S.plan, T), cmp = pr.comparison;
+  var ay = pr.input.assessmentYear, fy0 = parseInt(ay.slice(0,4),10) - 1;
+  var html = '<h1>Plan next year</h1>'+
+    '<p class="sec" style="font-size:15px">Tax year '+fy0+'-'+String(fy0+1).slice(2)+' (AY '+esc(ay)+'), projected from this return: salary grows, this year\u2019s capital gains are left out, and the savings you plan are added. Budget 2026 kept the slabs unchanged.</p>'+
+    '<div class="grid2">'+money('plan.growth','Expected salary increase, in %')+money('plan.extra80C','Extra 80C you could invest')+'</div>'+
+    '<div class="grid2">'+money('plan.extraNps','Your extra NPS under 80CCD(1B)')+money('plan.extra80D','Extra health insurance under 80D')+'</div>'+
+    money('plan.employerNps','Employer NPS under 80CCD(2)','Up to 14% of basic plus DA. It counts under both regimes.')+
+    comparePanel(cmp)+
+    '<p class="sec" style="font-size:13px">Tell your employer which regime you choose in April, so salary TDS is right from the start.'+(pr.recommended==='old'?' The old regime needs your investment proofs with your employer by January.':'')+'</p>';
+  var at = pr.advanceTax;
+  html += '<div class="card"><h3>Advance tax</h3>';
+  if (at.needed){
+    html += '<p class="sec" style="font-size:13px">About &#8377;'+fmt(pr.taxBeyondSalary)+' of tax is not covered by salary TDS: tax on interest, rent, business or gains. Pay it in instalments to avoid interest under s.234B and 234C.</p>'+
+      '<div class="scroll-x"><table class="t"><thead><tr><th>By</th><th>Share</th><th>Cumulative</th><th>Pay</th></tr></thead><tbody>'+
+      at.rows.map(function(r){ return '<tr><td>'+fmtDate(r.date)+'</td><td class="num">'+Math.round(r.percent*100)+'%</td><td class="num">&#8377;'+fmt(r.cumulative)+'</td><td class="num">&#8377;'+fmt(r.instalment)+'</td></tr>'; }).join('')+
+      '</tbody></table></div>';
+  } else if (at.reason === 'senior'){
+    html += '<p class="sec" style="font-size:13px">None needed. A resident aged 60 or more with no business income does not pay advance tax; pay any balance as self-assessment tax before filing.</p>';
+  } else {
+    html += '<p class="sec" style="font-size:13px">None expected. Advance tax is due only when the tax left after TDS is &#8377;10,000 or more; here it is about &#8377;'+fmt(at.tax)+'.</p>';
+  }
+  html += '</div><div class="card"><h3>Room left to save</h3>'+pr.gaps.map(function(g){
+    return '<div style="padding:9px 0;border-bottom:1px solid var(--border-subtle)"><div style="display:flex;justify-content:space-between;gap:10px"><b style="font-size:13.5px">'+esc(g.key)+'</b>'+
+      (g.room!=null?'<span class="num" style="font-weight:700">&#8377;'+fmt(g.room)+' left</span>':'')+'</div><div class="mut" style="font-size:12.5px">'+esc(g.how)+'</div></div>'; }).join('')+'</div>';
+  return { html: html, wire: bindInputs };
+}
+
+/* ---- notice helper ---- */
+function T_notices(){
+  var nt = S.notice, cur = TL.NOTICES.filter(function(x){ return x.id===nt.pick; })[0], rd = nt.read;
+  var html = '<h1>Understand a notice and reply on time</h1>'+
+    '<p class="sec" style="font-size:15px">Add the notice or intimation PDF to read its section, amounts and DIN, or pick the kind of notice yourself. The PDF is read on this device only.</p>'+
+    '<div class="drop" id="noticeDrop"><b>Tap to choose the notice PDF</b><span class="mut" style="font-size:12.5px">An intimation is usually protected with your PAN in lower case followed by your date of birth as DDMMYYYY.</span>'+
+    '<input type="file" id="noticeFile" accept=".pdf" class="hide"></div>';
+  if (rd) html += '<div class="card" style="margin-top:var(--space-4)"><h3>Read from the PDF</h3>'+
+    [['Section',rd.section],['Assessment year',rd.ay],['DIN',rd.din],['PAN',rd.pan],['Respond by',rd.respondBy]].filter(function(x){ return x[1]; })
+      .map(function(x){ return '<div class="kv"><span>'+x[0]+'</span><b style="font-family:inherit">'+esc(x[1])+'</b></div>'; }).join('')+
+    kvRows([['Demand',rd.demand],['Refund',rd.refund]].filter(function(x){ return x[1]!=null; }))+
+    (!rd.section ? '<p class="mut" style="font-size:12.5px">The section could not be found. Pick the kind of notice below.</p>' : '')+'</div>';
+  html += '<div style="margin-top:var(--space-4)">'+selectF('notice.pick','Kind of notice',[['','Choose']].concat(TL.NOTICES.map(function(x){ return [x.id, x.title]; })))+'</div>';
+  if (cur) html += '<div class="card"><h2>'+esc(cur.title)+'</h2><p class="sec" style="font-size:13.5px">'+esc(cur.what)+'</p>'+
+    '<div class="callout warn"><b>Deadline</b><div>'+esc(cur.days)+'</div></div>'+
+    '<ol class="sec" style="font-size:13px;line-height:21px;padding-left:18px;margin:0">'+cur.steps.map(function(x){ return '<li>'+esc(x)+'</li>'; }).join('')+'</ol></div>';
+  html += '<div class="callout info"><b>Check that the notice is genuine</b><div>Every real notice carries a DIN. Verify it on the portal under Authenticate notice or order issued by ITD before you act on it, and never pay through a link in an email or text.</div></div>';
+  return { html: html, wire: function(v){
+    bindInputs(v);
+    var d = $('#noticeDrop',v), f = $('#noticeFile',v);
+    d.onclick = function(){ f.click(); };
+    f.onchange = async function(){
+      var file = f.files[0]; if (!file) return;
+      var txt;
+      try { txt = await P.pdfToText(file); }
+      catch(e){
+        if (e.code !== 'PASSWORD_REQUIRED'){ say('Could not read that PDF', (e&&e.message)||''); return; }
+        var pw = await dialog({ title:'Password needed', body:file.name+' is protected. The password is used here in the browser and is not stored.', input:true, password:true, okLabel:'Open' });
+        if (!pw) return;
+        try { txt = await P.pdfToText(file, pw); } catch(e2){ say('Could not open it','Check the password and try again.'); return; }
+      }
+      var r = TL.readNoticeText(txt); S.notice.read = r; if (r.match) S.notice.pick = r.match; save(); render();
+    };
+  } };
+}
+
+/* ---- CA review pack ---- */
+function caPackLines(){
+  var cmp = comparison(), r = chosen(cmp), fr = formResult(), L2 = [];
+  function B(t){ L2.push({ text:t, bold:true }); }
+  function line(a,b){ L2.push(String(a).padEnd(52)+(b==null?'':('Rs. '+fmt(b))).padStart(18)); }
+  B('RETURN SUMMARY FOR REVIEW');
+  L2.push(T.YEAR_RULES[S.assessmentYear].label+'  |  '+fr.form+'  |  '+r.regimeLabel+'  |  '+S.filingType);
+  L2.push('Name: '+(S.personal.name||'-')+'   PAN: '+(S.personal.pan||'-')+'   DOB: '+(S.personal.dob||'-'));
+  L2.push('Prepared '+new Date().toISOString().slice(0,10)+' from the taxpayer\u2019s own documents and entries.');
+  L2.push('');
+  B('WHY THIS FORM'); (fr.reasons||[]).forEach(function(x){ L2.push('  - '+x); });
+  L2.push(''); B('REGIME COMPARISON');
+  line('  Old regime net tax', cmp.old.netTaxLiability); line('  New regime net tax', cmp.new.netTaxLiability);
+  L2.push('  Chosen: '+r.regimeLabel+'; the '+(cmp.recommended==='new'?'new':'old')+' regime is cheaper by Rs. '+fmt(cmp.saving));
+  L2.push('');
+  computationSheet(r, cmp, fr).split('\n').slice(4).forEach(function(l){ L2.push(l); });
+  L2.push(''); B('TAXES PAID');
+  line('  TDS on salary', S.taxesPaid.tdsSalary); line('  TDS other', S.taxesPaid.tdsOther); line('  TCS', S.taxesPaid.tcs);
+  line('  Advance tax', S.taxesPaid.advanceTax); line('  Self-assessment tax', S.taxesPaid.selfAssessmentTax);
+  if (S.form16s.length){ L2.push(''); B('EMPLOYERS (FORM 16)');
+    S.form16s.forEach(function(f){ line('  '+(f.employerName||'Employer')+(f.deductorTAN?' ('+f.deductorTAN+')':''), f.grossSalary||0); }); }
+  var sm = null; try { sm = pnlSummary(); } catch(e){}
+  if (sm && sm.fifo && sm.fifo.disposals.length){
+    L2.push(''); B('CAPITAL GAINS, SALE BY SALE ('+sm.fifo.disposals.length+')');
+    L2.push('  '+'Security'.padEnd(22)+'Bought'.padEnd(12)+'Sold'.padEnd(12)+'Cost'.padStart(14)+'Sale'.padStart(14)+'Gain'.padStart(14));
+    sm.fifo.disposals.forEach(function(d){
+      var dt = function(x){ return x!=null ? new Date(x).toISOString().slice(0,10) : '?'; };
+      L2.push('  '+String(d.symbol||d.isin||'').slice(0,21).padEnd(22)+dt(d.buyDate).padEnd(12)+dt(d.sellDate).padEnd(12)+
+        fmt(d.cost).padStart(14)+fmt(d.proceeds).padStart(14)+fmt(d.gain).padStart(14));
+    });
+  }
+  var bf = (r.broughtForward||{}).rows||[];
+  if (bf.length){ L2.push(''); B('LOSSES OF EARLIER YEARS');
+    bf.forEach(function(x){ line('  AY '+x.ay+' '+x.label+' (set off '+fmt(x.setOff)+')', x.left); }); }
+  var checks = validate(r, fr, cmp).filter(function(c){ return c.level!=='ok'; });
+  if (checks.length){ L2.push(''); B('POINTS TO CHECK');
+    checks.forEach(function(c){ L2.push('  ['+(c.level==='bad'?'fix':'check')+'] '+c.title+(c.detail?': '+c.detail:'')); }); }
+  var adv = []; try { adv = L.advise(buildInput(), cmp, T).tips; } catch(e){}
+  if (adv.length){ L2.push(''); B('WHERE TAX COULD STILL BE SAVED');
+    adv.forEach(function(t){ L2.push('  - '+t.title+(t.saving>0?' (about Rs. '+fmt(t.saving)+')':'')); }); }
+  L2.push(''); L2.push('Not a certified computation. Figures must be checked against the ITD utility before filing.');
+  return L2;
+}
+function T_pack(){
+  var lines = caPackLines();
+  return { wide:true, html: '<h1>CA review pack</h1>'+
+    '<p class="sec" style="font-size:15px;max-width:700px">The whole return on a few pages: the form and why, both regimes, the computation, taxes paid, each employer, each sale, losses, and the points still to check. Made on this device as a PDF.</p>'+
+    '<div class="row"><button class="btn" id="btnPack" type="button">Save review pack (PDF)</button></div>'+
+    '<div class="card" style="margin-top:var(--space-4)"><pre class="json" style="max-height:520px">'+esc(lines.map(function(l){ return typeof l==='string'?l:l.text; }).join('\n'))+'</pre></div>',
+    wire: function(v){ $('#btnPack',v).onclick = function(){
+      saveFile('review-pack_'+(S.personal.pan||'ITR')+'_'+S.assessmentYear+'.pdf',
+        PDF.toBytes(PDF.build(caPackLines(), { title:'Return summary for review', footer:(S.personal.name||'')+' - AY '+S.assessmentYear })), 'application/pdf'); }; } };
+}
+
+/* ---- backup and family profiles ---- */
+function T_backup(){
+  var r = profiles();
+  var html = '<h1>Backup and family</h1>'+
+    '<h3>Whose return</h3><p class="sec" style="font-size:13px">Each person has a separate draft in this browser. Switching saves the one you are on.</p>'+
+    '<div class="stack" style="margin-bottom:var(--space-4)">'+r.list.map(function(p){
+      var on = p.id===r.current;
+      return '<div class="opt'+(on?' on':'')+'" style="cursor:default"><span class="ring"><i></i></span><span class="t" style="flex-grow:1"><b>'+esc(p.label)+'</b>'+
+        '<span>'+(on?'Open now':'Saved in this browser')+'</span></span>'+
+        (on?'':'<button class="btn ghost sm" type="button" data-prof="'+esc(p.id)+'">Open</button>')+
+        (p.id!=='self'?'<button class="btn quiet sm" type="button" data-rmprof="'+esc(p.id)+'">Remove</button>':'')+'</div>';
+    }).join('')+'</div>'+
+    '<button class="btn ghost sm" id="btnAddProf" type="button">Add a family member</button>'+
+    '<div class="card" style="margin-top:var(--space-5)"><h3>Password-protected backup</h3>'+
+    '<p class="sec" style="font-size:13px">Saves every profile in one file, encrypted on this device with AES-256 and a key made from your password. Without the password the file cannot be opened, by anyone, including us, so keep the password somewhere safe.</p>'+
+    '<div class="row"><button class="btn" id="btnBackup" type="button">Save encrypted backup</button>'+
+    '<button class="btn ghost" id="btnRestore" type="button">Restore a backup</button></div></div>'+
+    '<div class="callout warn"><b>The plain draft file is not encrypted</b><div>Download draft on the board saves an unprotected copy, with your PAN, income and bank details. Prefer the encrypted backup if the file will leave this device.</div></div>';
+  return { html: html, wire: function(v){
+    $$('[data-prof]',v).forEach(function(b){ b.onclick=function(){ switchProfile(b.getAttribute('data-prof')); S.view='tool'; S.tool='backup'; save(); render(); }; });
+    $$('[data-rmprof]',v).forEach(function(b){ b.onclick=async function(){
+      var id=b.getAttribute('data-rmprof'), p=profiles().list.filter(function(x){ return x.id===id; })[0];
+      var yes = await dialog({ title:'Remove '+(p?p.label:'this profile')+'?', body:'Their draft is erased from this browser. This cannot be undone unless you have a backup.', okLabel:'Remove', danger:true });
+      if (yes){ removeProfile(id); S.view='tool'; S.tool='backup'; save(); render(); } }; });
+    $('#btnAddProf',v).onclick = async function(){
+      var label = await dialog({ title:'Add a family member', body:'A name to tell their return apart, such as "Amma" or "Priya".', input:true, okLabel:'Add' });
+      if (label && label.trim()){ addProfile(label.trim()); S.view='stage'; S.stage='you'; S.step=0; save(); render(); } };
+    $('#btnBackup',v).onclick = async function(){
+      var pw = await dialog({ title:'Choose a backup password', body:'At least 8 characters. It is not stored anywhere, and a forgotten password cannot be recovered.', input:true, password:true, okLabel:'Next' });
+      if (!pw) return;
+      var pw2 = await dialog({ title:'Type it again', body:'To make sure there is no typing mistake.', input:true, password:true, okLabel:'Save backup' });
+      if (pw2 !== pw){ say('The passwords did not match','Nothing was saved. Try again.'); return; }
+      try { save(); var file = await V.seal(backupPayload(), pw); saveFile('simplyitr-backup-'+new Date().toISOString().slice(0,10)+'.json', file, 'application/json'); }
+      catch(e){ say('Backup not made', (e&&e.message)||''); } };
+    $('#btnRestore',v).onclick = function(){ pickFile('.json', function(txt){ restoreBackup(txt); }); };
+  } };
+}
+function backupPayload(){
+  var r = profiles();
+  return { kind:'simplyitr-profiles', current:r.current, profiles: r.list.map(function(p){
+    var raw = null; try { raw = JSON.parse(localStorage.getItem(storeKey(p.id)) || 'null'); } catch(e){}
+    return { id:p.id, label:p.label, state:raw }; }) };
+}
+function pickFile(accept, cb){
+  var i=document.createElement('input'); i.type='file'; i.accept=accept;
+  i.onchange=function(){ var f=i.files[0]; if (!f) return; var fr2=new FileReader(); fr2.onload=function(){ cb(fr2.result, f); }; fr2.readAsText(f); };
+  i.click();
+}
+async function restoreBackup(txt){
+  var obj; try { obj = JSON.parse(txt); } catch(e){ say('Not a backup file','That file could not be read.'); return; }
+  if (!V.isBackup(obj)){ say('Not a backup file','That is not a SimplyITR backup.'); return; }
+  var pw = await dialog({ title:'Backup password', body:'The password chosen when this backup was saved.', input:true, password:true, okLabel:'Open' });
+  if (!pw) return;
+  var data;
+  try { data = await V.open(obj, pw); } catch(e){ say('Could not open the backup', (e&&e.message)||''); return; }
+  var r = profiles(), names = data.profiles.map(function(p){ return p.label; }).join(', ');
+  var yes = await dialog({ title:'Restore '+data.profiles.length+' profile'+(data.profiles.length===1?'':'s')+'?',
+    body:names+'. A profile that already exists here is replaced by the copy in the backup.', okLabel:'Restore' });
+  if (!yes) return;
+  data.profiles.forEach(function(p){
+    if (!r.list.some(function(x){ return x.id===p.id; })) r.list.push({ id:p.id, label:p.label });
+    else r.list.forEach(function(x){ if (x.id===p.id) x.label = p.label; });
+    if (p.state) try { localStorage.setItem(storeKey(p.id), JSON.stringify(p.state)); } catch(e){}
+  });
+  saveProfiles(r);
+  S = freshState(); load(); S.view='board'; render();
+  say('Restored', names+' restored to this browser.');
 }
 
 /* ============================================================
@@ -1841,7 +2202,10 @@ function renderBoard(){
     '<div class="kv" style="margin-top:14px"><span>Form</span><b style="font-family:inherit">'+esc(fr.form)+'</b></div>'+
     '<div class="kv"><span>Year</span><b style="font-family:inherit">AY '+esc(S.assessmentYear)+'</b></div>'+
     '</div>';
-  out += '<div class="card"><div class="ov" style="margin-bottom:10px">Your draft</div>'+
+  out += '<div class="card"><div class="ov" style="margin-bottom:10px">Tools</div>'+
+    TOOLS.map(function(t){ return '<button class="bcard" data-tool="'+t[0]+'" type="button" style="min-height:0;padding:12px;margin-bottom:9px;width:100%">'+
+      '<b style="font-size:13.5px;display:block">'+esc(t[1])+'</b><span class="mut" style="font-size:12px">'+esc(t[2])+'</span></button>'; }).join('')+'</div>';
+  out += '<div class="card"><div class="ov" style="margin-bottom:10px">Your draft'+(profiles().list.length>1?' \u00b7 '+esc(currentProfile().label):'')+'</div>'+
     '<p class="mut" style="font-size:12.5px">Kept in this browser only. Download it to move to another device.</p>'+
     '<div class="row"><button class="btn ghost sm" id="bDraft" type="button">Download draft</button>'+
     '<button class="btn ghost sm" id="bLoad" type="button">Load a draft</button>'+
@@ -1850,24 +2214,27 @@ function renderBoard(){
 
   v.innerHTML = out;
   $$('[data-stage]', v).forEach(function(b){ b.onclick=function(){ goStage(b.getAttribute('data-stage')); }; });
+  $$('[data-tool]', v).forEach(function(b){ b.onclick=function(){ openTool(b.getAttribute('data-tool')); }; });
   $('#bDraft',v).onclick=function(){ saveFile('itr-draft-'+S.assessmentYear+'.json', JSON.stringify(S,null,2),'application/json'); };
   $('#bLoad',v).onclick=function(){
     var i=document.createElement('input'); i.type='file'; i.accept='.json';
     i.onchange=function(){ var f=i.files[0]; if (!f) return;
-      var fr2=new FileReader(); fr2.onload=function(){ try{ deepMerge(S, JSON.parse(fr2.result)); save(); render(); }
+      var fr2=new FileReader(); fr2.onload=function(){ try{ var o=JSON.parse(fr2.result);
+          if (V.isBackup(o)){ restoreBackup(fr2.result); return; }
+          deepMerge(S, o); save(); render(); }
         catch(e){ say('Not a draft file','That file could not be read as a saved draft.'); } }; fr2.readAsText(f); };
     i.click(); };
   $('#bWipe',v).onclick=async function(){
     var yes = await dialog({ title:'Erase this draft?', body:'Everything you have entered is removed from this device. This cannot be undone.',
       okLabel:'Erase', cancelLabel:'Keep it', danger:true });
-    if (yes){ localStorage.removeItem(KEY); location.reload(); } };
+    if (yes){ localStorage.removeItem(storeKey()); location.reload(); } };
   return v;
 }
 
 /* ============================================================
    Stage view
    ============================================================ */
-var WIDE_PANELS = { compute:1, review:1, export:1, pnl:1, docs:1, advice:1, deductions:1, disclosures:1, cg:1 };
+var WIDE_PANELS = { losses:1, compute:1, review:1, export:1, pnl:1, docs:1, advice:1, deductions:1, disclosures:1, cg:1 };
 /* Every answer this stage already holds, as chips you can click to go back to. */
 function stageRecap(){
   var panels = panelsFor(S.stage), cur = panels[S.step], out = [];
@@ -1969,6 +2336,14 @@ function renderFooter(){
     return;
   }
   fb.classList.remove('hide');
+  if (S.view === 'tool'){
+    $('#btnBack').classList.remove('hide'); $('#btnBack').textContent = '\u2190 Board';
+    $('#btnBack').onclick = function(){ S.view='board'; S.tool=null; save(); render(); window.scrollTo(0,0); };
+    $('#gate').classList.add('hide'); $('#figs').innerHTML = '';
+    var tn = $('#btnNext'); tn.disabled = false; tn.textContent = 'Done \u2014 back to the board';
+    tn.onclick = function(){ S.view='board'; S.tool=null; save(); render(); window.scrollTo(0,0); };
+    return;
+  }
   var panels = panelsFor(S.stage), p = panels[Math.min(S.step, panels.length-1)];
   var blockers = p.blockers ? p.blockers() : [];
   $('#btnBack').classList.remove('hide');
@@ -2018,7 +2393,7 @@ function goStage(id){
 function render(){
   var view = $('#view');
   view.innerHTML = '';
-  view.appendChild(S.view === 'stage' ? renderStage() : renderBoard());
+  view.appendChild(S.view === 'stage' ? renderStage() : S.view === 'tool' ? renderTool() : renderBoard());
   renderChevrons();
   renderFooter();
 
@@ -2030,7 +2405,7 @@ function render(){
   if (d >= 0 && d < 45){ dl.classList.remove('hide'); dl.textContent = d+' day'+(d===1?'':'s')+' left'; }
   else dl.classList.add('hide');
   var bb = $('#btnBoard');
-  bb.classList.toggle('hide', S.view!=='stage');
+  bb.classList.toggle('hide', S.view==='board');
   bb.onclick = function(){ S.view='board'; S.stage=null; S.justFinished=null; save(); render(); window.scrollTo(0,0); };
 }
 
