@@ -281,6 +281,17 @@ function parseForm16Text(text){
     }
   });
 
+  /* Employee's provident fund contribution, which payroll annexures and some
+     Part B layouts print on its own line. The employer's share is not 80C. */
+  f.epf = null;
+  for (var li = 0; li < lines.length; li++){
+    var L1 = lines[li];
+    if (!/provident\s+fund|\b(?:E|V)?PF\b/i.test(L1)) continue;
+    if (/employer|admin|EDLI|pension fund|80\s*CCD|interest/i.test(L1)) continue;
+    var pt = moneyTokens(L1);
+    if (pt.length && pt[pt.length-1] > 0){ f.epf = Math.max(f.epf || 0, pt[pt.length-1]); }  /* a total line repeats the monthly ones */
+  }
+
   if (/115BAC/i.test(t)) f.regimeHint = /opt(?:ing|ed)?\s+out|old\s+tax\s+regime/i.test(t) ? 'old' : 'new';
 
   f.tdsQuarters = [];

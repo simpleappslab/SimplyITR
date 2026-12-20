@@ -126,6 +126,76 @@ function isGovtEmployee(input){
 }
 
 /* ============================================================
+   HRA exemption, s.10(13A) with rule 2A (s.14 / Schedule II of the
+   Income-tax Act, 2025 from tax year 2026-27). Least of:
+     a. HRA actually received;
+     b. rent paid minus 10% of salary;
+     c. 50% of salary in the listed cities, 40% elsewhere.
+   "Salary" is basic pay plus dearness allowance that counts for
+   retirement benefits (plus turnover commission, if any).
+   The Income-tax Rules, 2026 add Bengaluru, Hyderabad, Pune and
+   Ahmedabad to the 50% list from 1 April 2026, so from AY 2027-28.
+   ============================================================ */
+var HRA_CITIES = {
+  '2026-27': ['Delhi','Mumbai','Kolkata','Chennai'],
+  '2027-28': ['Delhi','Mumbai','Kolkata','Chennai','Bengaluru','Hyderabad','Pune','Ahmedabad']
+};
+var CITY_ALIASES = { 'new delhi':'Delhi', 'bombay':'Mumbai', 'calcutta':'Kolkata', 'madras':'Chennai',
+                     'bangalore':'Bengaluru', 'bengaluru':'Bengaluru', 'delhi':'Delhi', 'mumbai':'Mumbai',
+                     'kolkata':'Kolkata', 'chennai':'Chennai', 'hyderabad':'Hyderabad', 'pune':'Pune',
+                     'ahmedabad':'Ahmedabad' };
+function hraCities(ay){ return (HRA_CITIES[ay] || HRA_CITIES['2026-27']).slice(); }
+function isHraMetro(city, ay){
+  var c = CITY_ALIASES[String(city || '').trim().toLowerCase()];
+  return !!c && hraCities(ay).indexOf(c) >= 0;
+}
+/* o: { received, salary (basic + DA), rentPaid, city, ay, months } — annual figures.
+   If rent was paid for only part of the year, pass the figures for those months. */
+function hraExemption(o){
+  o = o || {};
+  var received = Math.max(0, n(o.received)), salary = Math.max(0, n(o.salary)), rent = Math.max(0, n(o.rentPaid));
+  var metro = isHraMetro(o.city, o.ay);
+  var pct = metro ? 0.50 : 0.40;
+  var a = received, b = Math.max(0, rent - 0.10 * salary), c = pct * salary;
+  var exempt = rent > 0 ? Math.round(Math.min(a, b, c)) : 0;
+  var which = !rent ? 'none' : exempt === Math.round(a) ? 'received' : exempt === Math.round(b) ? 'rent' : 'percent';
+  return { exempt: exempt, taxable: Math.round(received - exempt), metro: metro, percent: pct,
+           limbs: { received: Math.round(a), rentLessTenPercent: Math.round(b), percentOfSalary: Math.round(c) },
+           limitedBy: which };
+}
+
+/* 80C is a basket. These are the usual items; their sum is what goes
+   in s80C, and with 80CCC and 80CCD(1) it shares the 1.5 lakh ceiling. */
+var ITEMS_80C = [
+  ['epf','EPF and VPF (your own contribution)'],
+  ['ppf','PPF'],
+  ['elss','ELSS mutual funds'],
+  ['lifeInsurance','Life insurance premium'],
+  ['homeLoanPrincipal','Home loan principal and stamp duty'],
+  ['tuition','Tuition fees, up to two children'],
+  ['sukanya','Sukanya Samriddhi'],
+  ['nsc','NSC'],
+  ['taxSaverFD','Five-year tax-saver deposit'],
+  ['scss','Senior Citizens Savings Scheme'],
+  ['other80C','Other 80C items']
+];
+var CAP_80C = 150000;
+function sum80C(items){
+  var t = 0; items = items || {};
+  ITEMS_80C.forEach(function(it){ t += Math.max(0, n(items[it[0]])); });
+  return Math.round(t);
+}
+/* How much of the shared 1.5 lakh ceiling is used, and by what. */
+function ceiling80C(d){
+  d = d || {};
+  var c80 = Math.max(0, n(d.s80C)), ccc = Math.max(0, n(d.s80CCC)), ccd1 = Math.max(0, n(d.s80CCD1));
+  var claimed = c80 + ccc + ccd1;
+  return { claimed: claimed, allowed: Math.min(claimed, CAP_80C), cap: CAP_80C,
+           room: Math.max(0, CAP_80C - claimed), over: Math.max(0, claimed - CAP_80C),
+           parts: { s80C: c80, s80CCC: ccc, s80CCD1: ccd1 } };
+}
+
+/* ============================================================
    Chapter VI-A
    ============================================================ */
 function chapterVIA(input, regime, rules, gti, seniorResident){
@@ -613,6 +683,12 @@ return {
   compare: compare,
   breakEvenDeduction: breakEvenDeduction,
   dueDateFor: dueDateFor,
+  hraExemption: hraExemption,
+  hraCities: hraCities,
+  isHraMetro: isHraMetro,
+  ITEMS_80C: ITEMS_80C,
+  sum80C: sum80C,
+  ceiling80C: ceiling80C,
   slabTax: slabTax,
   ageBand: ageBand,
   _round10: round10

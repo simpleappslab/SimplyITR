@@ -6,7 +6,8 @@
    ============================================================ */
 'use strict';
 var T = window.TaxEngine, L = window.ITRLogic, P = window.DocParse,
-    X = window.ITRExport, G = window.Gains, St = window.Statements;
+    X = window.ITRExport, G = window.Gains, St = window.Statements,
+    C = window.ITRChecks, PDF = window.SheetPDF;
 var fmt = L.fmt;
 var KEY = 'itr-assistant-v2';
 
@@ -25,6 +26,8 @@ var S = {
   business: { netProfit:0, speculativeProfit:0, section:'44AD', turnoverBanking:0, turnoverCash:0, grossReceipts:0, tradeName:'', natureCode:'' },
   vda: { netIncome:0 },
   answers: {}, deductions: {}, relief: { s89:0, s90_91:0 },
+  d80c: { active:false, items:{} },
+  hra: { received:0, rentPaid:0, city:'' },
   taxesPaid: { tdsSalary:0, tdsOther:0, tcs:0, advanceTax:0, selfAssessmentTax:0, lateFee234F:0 },
   bank: { ifsc:'', bankName:'', accountNo:'', accountType:'SB' },
   regimeChoice: 'auto', computeInterest: false, monthsAfterDueDate: 0, deferredAdvanceTax: false,
@@ -150,7 +153,12 @@ function ageFromDob(dob){
   if (m<0 || (m===0 && end.getUTCDate()<d.getUTCDate())) a--;
   return a;
 }
+/* While the 80C breakdown is in use, its items are the 80C figure. */
+function sync80C(){
+  if (S.d80c && S.d80c.active) S.deductions.s80C = T.sum80C(S.d80c.items);
+}
 function buildInput(){
+  sync80C();
   var i = JSON.parse(JSON.stringify(S));
   i.age = ageFromDob(S.personal.dob);
   i.dueDate = T.dueDateFor(S.assessmentYear, formResult().form, S.answers.isAudit === true);
@@ -627,6 +635,8 @@ function applyForm16(){
   if (t.ptax){ S.salary.professionalTax=t.ptax; prov('salary.professionalTax','parsed','Form 16'); }
   if (t.tds){ S.taxesPaid.tdsSalary=t.tds; prov('taxesPaid.tdsSalary','parsed','Form 16'); }
   Object.keys(t.ded).forEach(function(k){ S.deductions[k]=t.ded[k]; prov('deductions.'+k,'parsed','Form 16'); });
+  var epf = 0; S.form16s.forEach(function(f){ epf += f.epf||0; });
+  if (epf && !(+S.d80c.items.epf)){ S.d80c.items.epf = Math.round(epf); prov('d80c.items.epf','parsed','Form 16'); }
   if (!S.personal.pan && S.form16s[0] && S.form16s[0].employeePAN) S.personal.pan = S.form16s[0].employeePAN;
   save();
 }
@@ -662,7 +672,8 @@ function P_salary(){
         money('salary.professionalTax','Professional tax paid','Old regime only, capped at \u20b95,000. Karnataka deducts \u20b9200 a month, so \u20b92,400 for a full year.')+
         '<details class="acc"><summary>Exempt allowances under section 10</summary><div>'+
           '<div class="callout" style="margin-top:10px"><b>Old regime only, except the last two</b><div>Under the new regime these are ignored automatically.</div></div>'+
-          money('salary.exempt.hra','HRA exemption u/s 10(13A)','Least of: actual HRA; rent paid minus 10% of basic+DA; 50% of basic+DA in Delhi, Mumbai, Kolkata or Chennai, 40% everywhere else including Bengaluru.')+
+          hraCalculator()+
+          money('salary.exempt.hra','HRA exemption u/s 10(13A)','Least of: actual HRA; rent paid minus 10% of basic+DA; 50% of basic+DA in '+esc(hraCityText())+', 40% everywhere else. The calculator above works it out.')+
           money('salary.exempt.lta','Leave travel concession u/s 10(5)')+
           money('salary.exempt.childrenEducation','Children education and hostel allowance','\u20b9100 a month per child for education and \u20b9300 for hostel, up to two children.')+
           money('salary.exempt.conveyanceDisabled','Transport allowance for a disabled employee','Allowed in both regimes.')+
@@ -670,7 +681,45 @@ function P_salary(){
           money('salary.exempt.other','Other exempt allowances')+
         '</div></details>';
     },
-    wire: bindInputs };
+    wire: function(v){
+      bindInputs(v);
+      var b = $('#btnUseHra', v);
+      if (b) b.onclick = function(){
+        S.salary.exempt.hra = hraResult().exempt; prov('salary.exempt.hra','calc','HRA calculator'); save(); render(); };
+      var d = $('#hraCalc', v); if (d && (S.hra.received || S.hra.rentPaid)) d.closest('details').open = true;
+    } };
+}
+
+/* ---------------- HRA calculator ---------------- */
+function hraCityText(){
+  var c = T.hraCities(S.assessmentYear);
+  return c.slice(0,-1).join(', ')+' or '+c[c.length-1];
+}
+function hraResult(){
+  return T.hraExemption({ received:S.hra.received, salary:S.salary.basicPlusDA, rentPaid:S.hra.rentPaid,
+                          city:S.hra.city || S.personal.city, ay:S.assessmentYear });
+}
+function hraCalculator(){
+  var r = hraResult(), city = S.hra.city || S.personal.city || '';
+  var out = '<div class="card flat" id="hraCalc" style="margin:10px 0 var(--space-4)"><h3>Work out your HRA exemption</h3>'+
+    '<p class="mut" style="font-size:12.5px">Annual figures. If you paid rent for only part of the year, enter the HRA and rent for those months. '+
+    (S.assessmentYear==='2027-28' ? 'From AY 2027-28 the 50% rate also covers Bengaluru, Hyderabad, Pune and Ahmedabad.' : 'For AY 2026-27 only Delhi, Mumbai, Kolkata and Chennai get 50%.')+'</p>'+
+    '<div class="grid2">'+money('hra.received','HRA received from your employer')+money('hra.rentPaid','Rent you paid')+'</div>'+
+    '<div class="grid2">'+text('hra.city','City you rented in', null, S.personal.city||'Bengaluru')+
+      '<label class="f"><span>Basic pay plus DA</span><em>From the salary panel above.</em><input type="number" value="'+(S.salary.basicPlusDA||'')+'" disabled></label></div>';
+  if (!S.salary.basicPlusDA) out += '<div class="callout warn"><b>Enter basic pay plus DA first</b><div>Two of the three limits are worked out from it.</div></div>';
+  else if (S.hra.received && S.hra.rentPaid){
+    var L3 = r.limbs;
+    out += '<div class="scroll-x"><table class="t"><tbody>'+
+      '<tr'+(r.limitedBy==='received'?' class="tot"':'')+'><td>HRA received</td><td class="num">&#8377;'+fmt(L3.received)+'</td></tr>'+
+      '<tr'+(r.limitedBy==='rent'?' class="tot"':'')+'><td>Rent paid minus 10% of basic plus DA</td><td class="num">&#8377;'+fmt(L3.rentLessTenPercent)+'</td></tr>'+
+      '<tr'+(r.limitedBy==='percent'?' class="tot"':'')+'><td>'+(r.metro?'50%':'40%')+' of basic plus DA'+(city?' ('+esc(city)+')':'')+'</td><td class="num">&#8377;'+fmt(L3.percentOfSalary)+'</td></tr>'+
+      '</tbody></table></div>'+
+      '<div class="callout good" style="margin-top:10px"><b>Exempt HRA: &#8377;'+fmt(r.exempt)+'</b><div>The lowest of the three. The other &#8377;'+fmt(r.taxable)+' of HRA is taxable. Rent above &#8377;1 lakh a year needs your landlord\u2019s PAN.</div></div>'+
+      (r.exempt !== (+S.salary.exempt.hra||0) ? '<button class="btn sm" id="btnUseHra" type="button">Use &#8377;'+fmt(r.exempt)+' as the HRA exemption</button>' :
+        '<span class="chip done">In use as the HRA exemption</span>');
+  }
+  return out + '</div>';
 }
 
 function P_house(){
@@ -1136,8 +1185,10 @@ function P_deductions(){
         (cmp.recommended==='new'
           ? '<b>You are heading for the new regime</b><div>Only section 80CCD(2) \u2014 employer NPS \u2014 survives there. Everything below is shown so you can test whether the old regime would still win.</div>'
           : '<b>You are heading for the old regime</b><div>Every rupee here is worth roughly your marginal rate. Fill it in carefully.</div>')+'</div>';
+      out += breakdown80C();
       out += '<div class="cols2">';
       DEDUCTIONS.forEach(function(d){
+        if (d[0]==='s80C') return;
         if (d[0]==='s80TTA' && age>=60) return;
         if (d[0]==='s80TTB' && age<60) return;
         out += money('deductions.'+d[0], d[1], d[2]);
@@ -1147,7 +1198,57 @@ function P_deductions(){
         money('relief.s90_91','Foreign tax credit u/s 90 / 91','Needs Form 67 filed before the return.')+'</div>';
       return out;
     },
-    wire: bindInputs };
+    wire: function(v){
+      bindInputs(v);
+      $$('[data-80c]', v).forEach(function(el){
+        el.addEventListener('change', function(){
+          S.d80c.items[el.getAttribute('data-80c')] = el.value==='' ? 0 : parseFloat(el.value);
+          if (!S.d80c.active){ S.d80c.active = true; }
+          delete S.provenance['deductions.s80C'];
+          sync80C(); save(); render();
+        });
+      });
+      var off = $('#btn80cOff', v);
+      if (off) off.onclick = function(){ S.d80c.active = false; save(); render(); };
+      var on = $('#btn80cOn', v);
+      if (on) on.onclick = function(){ S.d80c.active = true; sync80C(); save(); render(); };
+    } };
+}
+/* 80C as its parts, with a bar for the shared 1.5 lakh ceiling. */
+function breakdown80C(){
+  sync80C();
+  var c = T.ceiling80C(S.deductions), items = S.d80c.items || {}, active = S.d80c.active;
+  var pct = function(x){ return Math.min(100, Math.round(x / c.cap * 1000)/10); };
+  var p = c.parts;
+  var bar = '<div style="display:flex;height:14px;border-radius:var(--radius-pill);overflow:hidden;background:var(--surface-inset);margin:8px 0 6px" role="img" aria-label="'+
+    fmt(c.allowed)+' of '+fmt(c.cap)+' used">'+
+    '<i style="width:'+pct(Math.min(p.s80C, c.cap))+'%;background:var(--accent)"></i>'+
+    '<i style="width:'+pct(Math.min(p.s80CCC, Math.max(0,c.cap-p.s80C)))+'%;background:var(--positive)"></i>'+
+    '<i style="width:'+pct(Math.min(p.s80CCD1, Math.max(0,c.cap-p.s80C-p.s80CCC)))+'%;background:var(--caution)"></i></div>';
+  var out = '<div class="card flat" style="margin-bottom:var(--space-4)"><h3>Section 80C, item by item</h3>'+
+    '<div style="display:flex;justify-content:space-between;gap:10px;font-size:13px"><span>&#8377;'+fmt(c.allowed)+' of &#8377;'+fmt(c.cap)+' used</span>'+
+    '<span class="'+(c.over?'':'mut')+'" style="'+(c.over?'color:var(--caution-ink);font-weight:700':'')+'">'+
+      (c.over ? '&#8377;'+fmt(c.over)+' over the ceiling, which gives no extra deduction' : '&#8377;'+fmt(c.room)+' of room left')+'</span></div>'+bar+
+    '<div class="mut" style="font-size:12px;margin-bottom:12px"><span style="color:var(--accent)">&#9632;</span> 80C &#8377;'+fmt(p.s80C)+
+      ' &nbsp; <span style="color:var(--positive)">&#9632;</span> 80CCC &#8377;'+fmt(p.s80CCC)+
+      ' &nbsp; <span style="color:var(--caution)">&#9632;</span> 80CCD(1) &#8377;'+fmt(p.s80CCD1)+'</div>';
+  if (!active){
+    out += '<p class="sec" style="font-size:13px">80C is one figure today: <b>&#8377;'+fmt(S.deductions.s80C||0)+'</b>'+
+      (S.provenance['deductions.s80C'] ? ' from '+esc(S.provenance['deductions.s80C'].label) : '')+
+      '. Enter the items instead and the total is worked out for you.</p>'+
+      (items.epf ? '<p class="mut" style="font-size:12.5px">Form 16 shows &#8377;'+fmt(items.epf)+' of your own provident fund contribution.</p>' : '')+
+      '<button class="btn ghost sm" id="btn80cOn" type="button">Enter 80C item by item</button>'+
+      money('deductions.s80C','Section 80C total', DEDUCTIONS[0][2]);
+  } else {
+    out += '<div class="cols2">'+T.ITEMS_80C.map(function(it){
+      var v = items[it[0]] || '';
+      return '<label class="f"><span>'+esc(it[1])+(it[0]==='epf' && S.provenance['d80c.items.epf']?'<span class="tag parsed">Form 16</span>':'')+'</span>'+
+        '<input type="number" inputmode="decimal" step="1" data-80c="'+it[0]+'" value="'+v+'" placeholder="0"></label>';
+    }).join('')+'</div>'+
+    '<div class="kv"><span>80C total from these items</span><b>&#8377;'+fmt(T.sum80C(items))+'</b></div>'+
+    '<button class="btn quiet sm" id="btn80cOff" type="button">Enter one 80C total instead</button>';
+  }
+  return out + '</div>';
 }
 function P_regime(){
   return { id:'regime', title:'Which regime',
@@ -1309,6 +1410,16 @@ function P_advice(){
         '<div class="callout"><b>Not advice</b><div>This is a calculation of what the Income-tax Act allows on the figures you entered. It is not personalised investment or tax advice, and I am not a chartered accountant. For capital gains on property, foreign assets, business restructuring or a notice you have already received, get a CA to look at it.</div></div>';
     } };
 }
+/* What the return says, in the terms AIS reports. */
+function aisFigures(){
+  var rent = 0, cg = 0, proceeds = 0;
+  (S.houseProperties||[]).forEach(function(hp){ if (hp.type !== 'SOP') rent += (+hp.annualRent||0); });
+  Object.keys(S.capitalGains).forEach(function(k){ if (k !== 'exemptions54') cg += Math.abs(+S.capitalGains[k]||0); });
+  try { var sm = pnlSummary(); if (sm && sm.fifo) proceeds = sm.fifo.grossProceeds || 0; } catch(e){}
+  return { salaryGross:S.salary.gross, dividend:S.otherSources.dividend,
+           savingsInterest:S.otherSources.savingsInterest, depositInterest:S.otherSources.depositInterest,
+           rentDeclared:rent, hasCapitalGains:S.answers.hasCapitalGains, cgDeclared:cg, saleProceeds:proceeds };
+}
 function validate(r, fr, cmp){
   var c=[], p=S.personal;
   function add(l,t,d){ c.push({level:l,title:t,detail:d}); }
@@ -1328,10 +1439,7 @@ function validate(r, fr, cmp){
   if (S.salary.gross && !S.taxesPaid.tdsSalary) add('warn','Salary entered but no TDS claimed','Check Form 26AS — salary TDS is almost always present.');
   if (S.salary.gross>1000000 && !S.salary.basicPlusDA) add('warn','Basic plus DA not entered','Without it the 80CCD(2) employer-NPS ceiling cannot be checked.');
   if (S.ais){
-    var ai=(S.ais.interestSavings||0)+(S.ais.interestDeposits||0), mine=(S.otherSources.savingsInterest||0)+(S.otherSources.depositInterest||0);
-    if (ai && Math.abs(ai-mine) > Math.max(1000, ai*0.05))
-      add('warn','Interest income differs from AIS','AIS shows \u20b9'+fmt(ai)+', you have entered \u20b9'+fmt(mine)+'. A gap this size usually triggers an automated adjustment notice.');
-    else if (ai) add('ok','Interest income matches AIS');
+    C.reconcileAIS(S.ais, aisFigures()).forEach(function(x){ add(x.level, x.title, x.detail); });
   } else add('warn','No AIS loaded','Filing without checking AIS is how most mismatch notices start.');
   if (S.as26){
     var t26=(S.as26.tdsSalary||0)+(S.as26.tdsOther||0)+(S.as26.tcs||0);
@@ -1453,6 +1561,13 @@ function computationSheet(r, cmp, fr){
   L1.push('Not a certified computation. Verify against the ITD utility before filing.');
   return L1.join('\n');
 }
+/* A text sheet as a PDF: headings in capitals and rules print bold. */
+function sheetPdf(txt, title){
+  var lines = txt.split('\n').map(function(l){
+    return { text:l, bold: /^[A-Z][A-Z0-9 \/().,-]{3,}(\s{2,}|$)/.test(l) && !/^Rs\./.test(l) };
+  });
+  return PDF.toBytes(PDF.build(lines, { title:title, footer:(S.personal.name||'')+' '+(S.personal.pan||'')+' - AY '+S.assessmentYear }));
+}
 function P_export(){
   return { id:'export', title:'Export',
     blockers: function(){ return []; },
@@ -1468,7 +1583,7 @@ function P_export(){
         '<div class="callout bad"><b>Check every figure before you upload</b><div>This JSON is generated from what you entered and from best-effort parsing of your documents. The schema also changes between utility releases. You are the one signing the verification.</div></div>'+
         '<div class="row"><button class="btn" id="btnJson" type="button">Save ITR JSON</button>'+
         '<button class="btn ghost" id="btnCopyJson" type="button">Copy JSON</button></div>'+
-        '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="btnSheet" type="button">Save computation sheet</button>'+
+        '<div class="row" style="margin-top:10px"><button class="btn ghost sm" id="btnSheet" type="button">Save computation sheet (PDF)</button>'+
         '<button class="btn ghost sm" id="btnCopySheet" type="button">Copy sheet</button>'+
         '<button class="btn ghost sm" id="btnDraft" type="button">Save draft</button></div>'+
         '<p class="mut" style="font-size:12.5px;margin-top:10px">If saving is blocked where you are viewing this, use Copy and paste into a file named <b>'+
@@ -1490,7 +1605,7 @@ function P_export(){
       var nm = (S.personal.pan||'ITR')+'_'+fr.form.replace('-','')+'_'+S.assessmentYear+'.json';
       $('#btnJson',v).onclick=function(){ saveFile(nm, pretty, 'application/json'); };
       $('#btnCopyJson',v).onclick=function(){ copyText(this, pretty); };
-      $('#btnSheet',v).onclick=function(){ saveFile('computation_'+S.assessmentYear+'.txt', computationSheet(r,cmp,fr), 'text/plain'); };
+      $('#btnSheet',v).onclick=function(){ saveFile('computation_'+S.assessmentYear+'.pdf', sheetPdf(computationSheet(r,cmp,fr), 'Statement of income'), 'application/pdf'); };
       $('#btnCopySheet',v).onclick=function(){ copyText(this, computationSheet(r,cmp,fr)); };
       $('#btnDraft',v).onclick=function(){ saveFile('itr-draft-'+S.assessmentYear+'.json', JSON.stringify(S,null,2), 'application/json'); };
       $('#btnWipe',v).onclick=async function(){
