@@ -1,0 +1,76 @@
+/* Meridian — generated from tokens.json */
+:root {
+  --surface-base: #FFFFFF;
+  --surface-sunken: #F7F8FB;
+  --surface-inset: #F1F3F7;
+  --border-subtle: #EDEFF4;
+  --border-default: #E3E6EF;
+  --border-strong: #C9CEDB;
+  --ink-primary: #14161F;
+  --ink-secondary: #4A5268;
+  --ink-muted: #5F6678;
+  --ink-inverse: #FFFFFF;
+  --accent: #3B45C4;
+  --accent-hover: #2A32A0;
+  --accent-wash: #F3F4FF;
+  --accent-border: #C3C8FF;
+  --accent-ink: #2A32A0;
+  --positive: #0A7D55;
+  --positive-wash: #E9F6F0;
+  --positive-ink: #0A6446;
+  --caution: #9A5B00;
+  --caution-wash: #FDF3E2;
+  --caution-ink: #7A5410;
+  --critical: #B3261E;
+  --critical-wash: #FDECEA;
+  --critical-ink: #8C1E17;
+  --focus-ring: #3B45C4;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgba(20, 22, 31, 0.05);
+  --shadow-md: 0 4px 12px rgba(20, 22, 31, 0.08);
+  --shadow-lg: 0 18px 48px rgba(20, 22, 31, 0.18);
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-base: #0F111A;
+    --surface-sunken: #0A0C13;
+    --surface-inset: #1E2230;
+    --border-subtle: #232736;
+    --border-default: #2C3145;
+    --border-strong: #3E4459;
+    --ink-primary: #EEF0F8;
+    --ink-secondary: #B4BBD4;
+    --ink-muted: #949CB5;
+    --ink-inverse: #0F111A;
+    --accent: #8E99FF;
+    --accent-hover: #AAB2FF;
+    --accent-wash: #1B1F3A;
+    --accent-border: #39406B;
+    --accent-ink: #B6BDFF;
+    --positive: #4FD39B;
+    --positive-wash: #10281F;
+    --positive-ink: #7FE3BA;
+    --caution: #F0B454;
+    --caution-wash: #2E2410;
+    --caution-ink: #F6CB85;
+    --critical: #FF8A80;
+    --critical-wash: #331512;
+    --critical-ink: #FFB0A8;
+    --focus-ring: #8E99FF;
+  }
+}

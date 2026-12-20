@@ -1,0 +1,6 @@
+{
+  "name": "itr-assistant-public",
+  "comment": "Scopes this folder to CommonJS. The engines are UMD so the browser loads them as plain scripts; this lets node require the same files in tests without a second copy.",
+  "type": "commonjs",
+  "private": true
+}
