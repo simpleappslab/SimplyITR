@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITR filing assistant</title>
+<meta name="claude:search" content="A step-by-step income tax return helper for India, AY 2026-27. Upload Form 16 PDFs and the AIS or pre-filled JSON from the income-tax portal, answer questions to pick ITR-1 or ITR-2, compare the old and new regimes, see tax-saving suggestions and review a filled return before filing. Works offline as an installable app; data stays in the browser.">
+<meta name="theme-color" content="#0b0b0b">
+<meta name="description" content="Prepare your ITR for AY 2026-27 from Form 16 and AIS. Runs fully in your browser.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="#start">ITR assistant <span>AY 2026-27</span></a>
+    <div class="top-actions">
+      <button id="installBtn" class="ghost" hidden>Install app</button>
+      <button id="resetBtn" class="ghost">Clear my data</button>
+    </div>
+  </div>
+  <nav class="steps wrap scroll" id="steps" aria-label="Steps"></nav>
+</header>
+<div id="deadline" class="deadline" hidden></div>
+<main class="wrap" id="main" tabindex="-1">
+  <p class="loading">Loading…</p>
+</main>
+<footer class="wrap foot">
+  <p>Everything you upload stays in this browser. Nothing is sent to any server. This tool helps you prepare your return; it is not affiliated with the Income Tax Department. Check every figure before you file on the e-filing portal.</p>
+</footer>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

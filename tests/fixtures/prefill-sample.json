@@ -1,0 +1,5 @@
+{"personalInfo":{"pan":"ABCPK1234F","assesseeName":{"firstName":"RAVI","surNameOrOrgName":"KUMAR"},"dob":"1990-05-14",
+ "address":{"residenceNo":"12","roadOrStreet":"MG Road","cityOrTownOrDistrict":"Bengaluru","pincode":560001,"emailAddress":"ravi@example.com","mobileNo":"9999999999"}},
+ "bankAccountDtls":{"addtnlBankDetails":[{"ifscCode":"HDFC0000001","bankName":"HDFC Bank","bankAccountNo":"50100012345678","accountType":"SB"}]},
+ "tdsOnSalaries":{"TDSonSalary":[{"EmployerOrDeductorOrCollectDetl":{"TAN":"BLRA12345C","EmployerOrDeductorOrCollecterName":"ACME SOFTWARE"},"IncChrgSal":1800000,"TotalTDSSal":108000}]},
+ "tdsOnOthThanSals":{"TDSonOthThanSal":[{"TANOfDeductor":"MUMH01234A","AmtPaid":42000,"TotTDSOnAmtPaid":4200,"ClaimOutOfTotTDSOnAmtPaid":4200}]}}
