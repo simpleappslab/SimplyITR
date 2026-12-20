@@ -4,6 +4,7 @@ import { buildAdvice, reconcile } from './advice.js';
 import { parseForm16Text, extractPdfText } from './form16.js';
 import { parsePortalJson, mergePortal } from './ais.js';
 import { buildItr } from './itr.js';
+import { CATEGORIES, OFFICIAL, searchOfficial, webSearchUrl, KINDS, guessKind, lockerList, lockerGet, lockerAdd, lockerDelete, lockerPut, lockerClear, filterLocker } from './library.js';
 
 const KEY = 'itr-assistant-ay2026-27';
 const $ = (s, el = document) => el.querySelector(s);
@@ -106,9 +107,10 @@ function bindFields(root, onChange) {
 }
 
 // ---------- shell ----------
-function renderNav() {
+function renderNav(page) {
   const idx = STEPS.findIndex(([k]) => k === state.step);
-  $('#steps').innerHTML = STEPS.map(([k, l], i) => `<a href="#${k}" ${k === state.step ? 'aria-current="step"' : ''} class="${i < idx ? 'done' : ''}">${i + 1}. ${l}</a>`).join('');
+  $('#steps').innerHTML = STEPS.map(([k, l], i) => `<a href="#${k}" ${k === page ? 'aria-current="step"' : ''} class="${i < idx ? 'done' : ''}">${i + 1}. ${l}</a>`).join('');
+  $('#libLink')?.toggleAttribute('aria-current', page === 'library');
   $('#steps [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 function renderDeadline() {
@@ -125,14 +127,15 @@ function renderDeadline() {
 function nav(step) { if (location.hash !== '#' + step) location.hash = step; else go(); }
 function go() {
   const h = location.hash.slice(1);
-  state.step = STEPS.some(([k]) => k === h) ? h : state.step || 'start';
-  save(); renderNav();
+  const page = h === 'library' ? 'library' : STEPS.some(([k]) => k === h) ? h : state.step || 'start';
+  if (page !== 'library') state.step = page;
+  save(); renderNav(page);
   const main = $('#main');
-  main.innerHTML = VIEWS[state.step]();
+  main.innerHTML = VIEWS[page]();
   const fresh = main.cloneNode(true); main.replaceWith(fresh); // drop old listeners
-  bindFields(fresh, () => LIVE[state.step]?.());
-  BIND[state.step]?.(fresh);
-  LIVE[state.step]?.();
+  bindFields(fresh, () => LIVE[page]?.());
+  BIND[page]?.(fresh);
+  LIVE[page]?.();
   window.scrollTo({ top: 0 });
 }
 function footerNav(prev, next, nextLabel = 'Continue') {
@@ -681,13 +684,105 @@ async function copySummary() {
   catch { toast('Copy was blocked by the browser.'); }
 }
 
+// ---------- library ----------
+VIEWS.library = () => `
+  <h1>ITR library</h1>
+  <p>Search official income-tax documents and keep your own tax papers in one place. Official links open the Income Tax Department's own sites. Your files stay in this browser.</p>
+  <div class="tabs row" role="tablist">
+    <button role="tab" class="ghost" data-libtab="official" aria-selected="true">Official documents</button>
+    <button role="tab" class="ghost" data-libtab="mine" aria-selected="false">My documents</button>
+  </div>
+  <section id="libOfficial">
+    <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr)">
+      <div class="field"><label for="libQ">Search official documents</label><input id="libQ" type="search" placeholder="e.g. refund, e-verify, ITR-2, notice, 10-IEA" autocomplete="off"></div>
+      <div class="field"><label for="libCat">Topic</label><select id="libCat"><option value="">All topics</option>${CATEGORIES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></div>
+    </div>
+    <p class="small mute" id="libCount"></p>
+    <div id="libResults"></div>
+    <div class="card soft" id="libWeb">
+      <p class="small" style="margin:0 0 8px">Not here? Search the department's websites directly.</p>
+      <div class="row"><a class="btn ghost" id="libWebBtn" target="_blank" rel="noopener" href="${webSearchUrl('ITR AY 2026-27')}">Search incometax.gov.in</a>
+      <a class="btn ghost" target="_blank" rel="noopener" href="https://www.incometax.gov.in/iec/foportal/">Open the e-filing portal</a></div>
+    </div>
+  </section>
+  <section id="libMine" hidden>
+    <label class="drop" id="dropLocker"><input type="file" id="lockerInput" multiple>
+      <strong>Add your documents</strong><span class="mute small">Form 16, AIS, 26AS, filed ITR, ITR-V, investment proofs, rent receipts, notices. Any file type. Stored only on this device.</span></label>
+    <div class="grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr);margin-top:14px">
+      <div class="field"><label for="lockQ">Search my documents</label><input id="lockQ" type="search" placeholder="Name, type, year or note" autocomplete="off"></div>
+      <div class="field"><label for="lockKind">Type</label><select id="lockKind"><option value="">All types</option>${KINDS.map((k) => `<option>${esc(k)}</option>`).join('')}</select></div>
+    </div>
+    <div id="lockList"><p class="mute">Loading…</p></div>
+  </section>
+  ${footerNav(null, state.step, 'Back to my return')}`;
+
+function officialCard(d) {
+  const cat = CATEGORIES.find(([k]) => k === d.cat)?.[1] || '';
+  const host = new URL(d.url).hostname.replace(/^www\./, '');
+  return `<a class="card doc" href="${esc(d.url)}" target="_blank" rel="noopener"><span class="small mute">${esc(cat)} · ${esc(host)}</span><b>${esc(d.title)}</b><span class="small">${esc(d.desc)}</span></a>`;
+}
+const fmtSize = (n) => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
+const FY_OPTS = ['2025-26', '2024-25', '2023-24', '2022-23', '2026-27'];
+function lockerRow(d) {
+  return `<div class="card" data-lock="${esc(d.id)}">
+    <div class="between"><div><b>${esc(d.name)}</b><br><span class="small mute">${esc(d.kind)} · FY ${esc(d.fy)} · ${fmtSize(d.size)} · added ${new Date(d.added).toLocaleDateString('en-IN')}</span></div>
+    <div class="row"><button class="ghost" data-lockopen="${esc(d.id)}">Open</button><button class="ghost" data-lockdel="${esc(d.id)}">Delete</button></div></div>
+    <div class="grid" style="margin-top:10px">
+      <div class="field"><label>Type</label><select data-lockkind="${esc(d.id)}">${KINDS.map((k) => `<option ${k === d.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>
+      <div class="field"><label>Financial year</label><select data-lockfy="${esc(d.id)}">${FY_OPTS.map((k) => `<option ${k === d.fy ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="field"><label>Note</label><input data-locknote="${esc(d.id)}" value="${esc(d.note)}" placeholder="e.g. employer, policy no."></div>
+    </div></div>`;
+}
+
+BIND.library = (root) => {
+  const showTab = (t) => {
+    $$('[data-libtab]', root).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.libtab === t)));
+    $('#libOfficial', root).hidden = t !== 'official'; $('#libMine', root).hidden = t !== 'mine';
+    sessionStorage.setItem('libtab', t);
+  };
+  root.addEventListener('click', (e) => { const b = e.target.closest('[data-libtab]'); if (b) showTab(b.dataset.libtab); });
+  showTab(sessionStorage.getItem('libtab') || 'official');
+
+  const q = $('#libQ', root); const cat = $('#libCat', root);
+  const run = () => {
+    const list = searchOfficial(q.value, cat.value);
+    $('#libResults', root).innerHTML = list.length ? `<div class="docs">${list.map(officialCard).join('')}</div>` : '<p class="mute">No official document in this list matches. Try the website search below.</p>';
+    $('#libCount', root).textContent = q.value || cat.value ? `${list.length} of ${OFFICIAL.length} documents` : `${OFFICIAL.length} official documents and pages`;
+    $('#libWebBtn', root).href = webSearchUrl(q.value.trim() || 'ITR AY 2026-27');
+  };
+  q.addEventListener('input', run); cat.addEventListener('change', run); run();
+
+  let all = [];
+  const lq = $('#lockQ', root); const lk = $('#lockKind', root); const box = $('#lockList', root);
+  const draw = () => {
+    const list = filterLocker(all, lq.value, lk.value);
+    box.innerHTML = !all.length ? '<p class="mute">No documents yet. Add your Form 16, AIS, filed returns and proofs here to find them quickly next year.</p>'
+      : list.length ? list.map(lockerRow).join('') : '<p class="mute">Nothing matches.</p>';
+  };
+  const reload = () => lockerList().then((a) => { all = a; draw(); }).catch((err) => { box.innerHTML = `<p class="card warn">${esc(err.message || 'This browser blocks local storage, so My documents is not available here.')}</p>`; });
+  lq.addEventListener('input', draw); lk.addEventListener('change', draw);
+  setupDrop($('#dropLocker', root), $('#lockerInput', root), async (files) => {
+    try { for (const f of files) await lockerAdd(f, guessKind(f.name), '2025-26'); toast(`${files.length} file${files.length === 1 ? '' : 's'} saved on this device.`); } catch (err) { toast(err.message || 'Could not save the file.'); }
+    reload();
+  });
+  box.addEventListener('click', async (e) => {
+    const o = e.target.closest('[data-lockopen]'); const d = e.target.closest('[data-lockdel]');
+    if (o) { const r = await lockerGet(o.dataset.lockopen); if (!r) return; const url = URL.createObjectURL(r.blob); const a = document.createElement('a'); a.href = url; if (!/pdf|image|text|json/.test(r.type || '')) a.download = r.name; a.target = '_blank'; a.rel = 'noopener'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); }
+    if (d) { if (d.dataset.armed) { await lockerDelete(d.dataset.lockdel); toast('Deleted.'); reload(); } else { d.dataset.armed = '1'; d.textContent = 'Tap to confirm'; setTimeout(() => { delete d.dataset.armed; d.textContent = 'Delete'; }, 3000); } }
+  });
+  const upd = async (id, patch) => { const r = await lockerGet(id); if (r) { await lockerPut({ ...r, ...patch }); const i = all.findIndex((x) => x.id === id); if (i >= 0) all[i] = { ...all[i], ...patch }; } };
+  box.addEventListener('change', (e) => { const t = e.target; if (t.dataset.lockkind) upd(t.dataset.lockkind, { kind: t.value }); if (t.dataset.lockfy) upd(t.dataset.lockfy, { fy: t.value }); });
+  box.addEventListener('input', (e) => { const t = e.target; if (t.dataset.locknote) { clearTimeout(t._t); t._t = setTimeout(() => upd(t.dataset.locknote, { note: t.value }), 300); } });
+  reload();
+};
+
 // ---------- boot ----------
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); nav(g.dataset.go); }
 });
 $('#resetBtn').addEventListener('click', () => {
   const b = $('#resetBtn');
-  if (b.dataset.armed) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } state = fresh(); delete b.dataset.armed; b.textContent = 'Clear my data'; nav('start'); toast('All data cleared from this device.'); return; }
+  if (b.dataset.armed) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } state = fresh(); lockerClear(); delete b.dataset.armed; b.textContent = 'Clear my data'; nav('start'); toast('All data and saved documents cleared from this device.'); return; }
   b.dataset.armed = '1'; b.textContent = 'Tap again to clear'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear my data'; }, 4000);
 });
 let deferredInstall;

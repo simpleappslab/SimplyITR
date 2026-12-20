@@ -13,6 +13,7 @@ export const QUESTIONS = [
   { id: 'unlisted', q: 'Did you hold unlisted equity shares at any time during the year?', def: false },
   { id: 'agri', q: 'Was your agricultural income above ₹5,000?', def: false },
   { id: 'losses', q: 'Do you have losses brought forward from earlier years, or a loss (other than house-property up to ₹2 lakh) to carry forward?', def: false },
+  { id: 'vda', q: 'Did you sell or transfer crypto or other virtual digital assets (VDA)?', help: 'Schedule VDA exists only in ITR-2 and ITR-3.', def: false },
   { id: 'lottery', q: 'Did you have winnings from lottery, online games, horse races or similar?', def: false },
   { id: 'tds194N', q: 'Was TDS deducted under section 194N (cash withdrawal), or is tax deferred on ESOP?', def: false },
 ];
@@ -20,7 +21,7 @@ export const QUESTIONS = [
 export function decideForm(a) {
   const reasons = [];
   if (a.business) {
-    if (a.presumptive && !a.above50L && a.resident && !a.director && !a.unlisted && !a.foreign && !a.stcg && !a.ltcgBig && !a.losses) {
+    if (a.presumptive && !a.above50L && a.resident && !a.director && !a.unlisted && !a.foreign && !a.stcg && !a.ltcgBig && !a.losses && !a.vda && !a.housesMore2 && !a.tds194N) {
       return { form: 'ITR-4', supported: false, reasons: ['Business / professional income declared on a presumptive basis.'] };
     }
     return { form: 'ITR-3', supported: false, reasons: ['Business or professional income (including F&O / intraday) needs ITR-3.'] };
@@ -35,6 +36,7 @@ export function decideForm(a) {
   if (a.unlisted) reasons.push('You held unlisted equity shares.');
   if (a.agri) reasons.push('Agricultural income is above ₹5,000.');
   if (a.losses) reasons.push('You have losses to bring forward or carry forward.');
+  if (a.vda) reasons.push('You have crypto / virtual digital asset (VDA) transactions.');
   if (a.lottery) reasons.push('You have lottery / gaming winnings (special-rate income).');
   if (a.tds194N) reasons.push('TDS under 194N or deferred ESOP tax.');
   if (reasons.length) return { form: 'ITR-2', supported: true, reasons };

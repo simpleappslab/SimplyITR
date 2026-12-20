@@ -90,6 +90,15 @@ details summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;alig
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw}
 .toast.show{opacity:1}
 .loading{color:var(--mute)}
-@media(max-width:600px){.top-actions button{min-height:40px;padding:8px 10px;font-size:14px;white-space:nowrap}.brand span{display:none}table{font-size:13px}.bar{grid-template-columns:5.5em minmax(0,1fr) 6.5em}.q{flex-direction:column}}
+@media(max-width:600px){.top-actions button,.top-actions .btn{min-height:40px;padding:8px 10px;font-size:14px;white-space:nowrap}.brand span{display:none}table{font-size:13px}.bar{grid-template-columns:5.5em minmax(0,1fr) 6.5em}.q{flex-direction:column}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{.top,.foot,.deadline,.noprint,button{display:none!important}.itr section{break-inside:avoid}body{background:#fff;color:#000}}
+
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+#libLink[aria-current]{background:var(--ink);color:var(--bg)}
+.tabs{margin:8px 0 18px;gap:6px}
+.tabs [aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.docs{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.card.doc{display:flex;flex-direction:column;gap:4px;margin:0;text-decoration:none}
+.card.doc:hover{border-color:var(--ink)}
+[hidden]{display:none!important}
