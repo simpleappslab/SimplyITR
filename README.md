@@ -15,6 +15,18 @@ Everything runs in the browser: uploaded files and figures never leave the devic
    AIS, e-verify, refunds, notices, circulars) and "My documents", a private locker that keeps the
    user's own tax files in this browser (IndexedDB).
 
+8. Capital gains import: CAMS / KFintech / MF Central CAS PDF (FIFO lots, stamp duty, 31 Jan 2018
+   grandfathering with an mfapi.in NAV lookup, fund category override) and broker tax P&L in Excel or
+   CSV (Zerodha, Groww and others, auto-detected columns), with loss set-off and carry-forward.
+9. Tools: updated return (ITR-U) calculator, next-year planner (advance tax, savings room), notice
+   helper (reads section, DIN and amounts from the PDF) and a printable CA review pack.
+10. Dashboard with progress, live return summary, sidebar on desktop and tab bar on mobile.
+
+## Why files instead of live MF / CAMS / KFintech / MF Central / ITD connections
+MF Central stopped sharing investor data with third-party apps in September 2025 at AMFI's request;
+CAMS, KFintech and the income-tax portal give API access only to registered intermediaries (ERIs,
+distributors, account-aggregator FIUs). The statements users download themselves carry the same data.
+
 ## Why there is no direct portal login
 The income-tax portal gives API access only to registered e-Return Intermediaries (ERIs).
 Users download the AIS and pre-filled JSON themselves (the app shows the steps) and drop them in.

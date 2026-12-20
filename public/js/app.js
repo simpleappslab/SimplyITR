@@ -4,9 +4,11 @@ import { buildAdvice, reconcile } from './advice.js';
 import { parseForm16Text, extractPdfText } from './form16.js';
 import { parsePortalJson, mergePortal } from './ais.js';
 import { buildItr } from './itr.js';
+import { installPremium, icon, TOOLS } from './premium.js';
 import { CATEGORIES, OFFICIAL, searchOfficial, webSearchUrl, KINDS, guessKind, lockerList, lockerGet, lockerAdd, lockerDelete, lockerPut, lockerClear, filterLocker } from './library.js';
 
 const KEY = 'itr-assistant-ay2026-27';
+const PREMIUM = {};
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -34,6 +36,11 @@ function fresh() {
     taxesPaid: { tdsSalary: 0, tdsOther: 0, tcs: 0, advanceTax: 0, selfAssessment: 0, relief89: 0 },
     banks: [],
     reviewed: {},
+    visited: {},
+    cg: { cas: [], trades: [], fmv: {}, types: {}, applied: false },
+    itru: { ay: '2025-26', taxAndInterest: 0, paid: 0, refund: 0 },
+    plan: { growth: 10, extra80C: 0, extraNps: 0, extra80D: 0, ccd2: 0 },
+    notice: { pick: '', read: null },
     step: 'start',
   };
 }
@@ -48,7 +55,7 @@ function load() {
 let saveT;
 function save() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ } }, 200);
+  saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore */ } PREMIUM.renderSummary?.(); }, 200);
 }
 window.claude?.hot?.snapshot?.(() => state);
 
@@ -107,11 +114,29 @@ function bindFields(root, onChange) {
 }
 
 // ---------- shell ----------
+const STEP_ICON = { start: 'user', documents: 'doc', questions: 'check', income: 'chart', savings: 'chart', itr: 'doc', review: 'check' };
+const EXTRA = ['home', 'library', 'tools', 'gains', 'itru', 'plan', 'notices', 'pack'];
 function renderNav(page) {
   const idx = STEPS.findIndex(([k]) => k === state.step);
-  $('#steps').innerHTML = STEPS.map(([k, l], i) => `<a href="#${k}" ${k === page ? 'aria-current="step"' : ''} class="${i < idx ? 'done' : ''}">${i + 1}. ${l}</a>`).join('');
-  $('#libLink')?.toggleAttribute('aria-current', page === 'library');
-  $('#steps [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const prog = PREMIUM.progress?.();
+  const ok = Object.fromEntries((prog?.items || []).map(([k, , v]) => [k, v]));
+  const link = (k, label, ic, extra = '') => `<a href="#${k}" class="${extra}" ${k === page ? 'aria-current="page"' : ''}>${ic}<span>${label}</span></a>`;
+  $('#side').innerHTML = `
+    <a class="brand" href="#home"><span class="logo">₹</span><span>ITR assistant<small>AY 2026-27</small></span></a>
+    <nav aria-label="Main">
+      ${link('home', 'Dashboard', icon('home'))}
+      <p class="navh">Your return</p>
+      ${STEPS.map(([k, l], i) => link(k, l, `<span class="num ${ok[k] ? 'ok' : ''}">${ok[k] ? icon('check') : i + 1}</span>`, i < idx ? 'done' : '')).join('')}
+      <p class="navh">Tools</p>
+      ${TOOLS.map(([k, l, ic]) => link(k, l, icon(ic))).join('')}
+      ${link('library', 'Library', icon('book'))}
+    </nav>
+    <div class="side-foot small"><p>Your data stays in this browser. Nothing is uploaded.</p><button class="ghost" data-reset>Clear my data</button></div>`;
+  const tabs = [['home', 'Home', 'home'], [STEPS.some(([k]) => k === page) ? page : state.step || 'start', 'Return', 'doc'], ['gains', 'Gains', 'chart'], ['tools', 'Tools', 'tools'], ['library', 'Library', 'book']];
+  $('#tabbar').innerHTML = tabs.map(([k, l, ic]) => `<a href="#${k}" ${k === page || (l === 'Return' && STEPS.some(([s]) => s === page)) || (l === 'Tools' && ['itru', 'plan', 'notices', 'pack'].includes(page)) ? 'aria-current="page"' : ''}>${icon(ic)}<span>${l}</span></a>`).join('');
+  const stepIdx = STEPS.findIndex(([k]) => k === page);
+  $('#crumb').innerHTML = stepIdx >= 0 ? `<span class="small mute">Step ${stepIdx + 1} of ${STEPS.length}</span><div class="stepbar">${STEPS.map(([k], i) => `<i class="${i <= stepIdx ? 'on' : ''}"></i>`).join('')}</div>` : '';
+  document.body.classList.remove('nav-open');
 }
 function renderDeadline() {
   const t = today(); const el = $('#deadline');
@@ -127,8 +152,9 @@ function renderDeadline() {
 function nav(step) { if (location.hash !== '#' + step) location.hash = step; else go(); }
 function go() {
   const h = location.hash.slice(1);
-  const page = h === 'library' ? 'library' : STEPS.some(([k]) => k === h) ? h : state.step || 'start';
-  if (page !== 'library') state.step = page;
+  const page = EXTRA.includes(h) ? h : STEPS.some(([k]) => k === h) ? h : 'home';
+  if (STEPS.some(([k]) => k === page)) state.step = page;
+  state.visited = { ...state.visited, [page]: true };
   save(); renderNav(page);
   const main = $('#main');
   main.innerHTML = VIEWS[page]();
@@ -136,6 +162,8 @@ function go() {
   bindFields(fresh, () => LIVE[page]?.());
   BIND[page]?.(fresh);
   LIVE[page]?.();
+  PREMIUM.renderSummary?.();
+  document.body.dataset.page = page;
   window.scrollTo({ top: 0 });
 }
 function footerNav(prev, next, nextLabel = 'Continue') {
@@ -147,18 +175,9 @@ const VIEWS = {
   start() {
     const p = state.profile;
     return `
-    <section class="hero">
-      <div class="l">
-        <h1>File your ITR for AY 2026-27 with confidence</h1>
-        <p>Upload your Form 16s and the files you download from the income-tax portal. The assistant reads them, asks a few questions, picks the right ITR form, compares both tax regimes, points out savings and fills every schedule for you to review.</p>
-        <div class="row"><button data-go="documents" class="mint">Start with my documents</button><button class="ghost" data-go="questions">Skip to questions</button></div>
-      </div>
-      <div class="r">
-        <p class="small">Income year</p><p class="big">FY 2025-26</p>
-        <p>Original due date 31 Jul 2026 · Belated until 31 Dec 2026 · Revise until 31 Mar 2027</p>
-        <p class="small">All data stays on this device.</p>
-      </div>
-    </section>
+    <p class="eyebrow">Step 1</p>
+    <h1>About you and this return</h1>
+    <p>These details fill in automatically from your Form 16, AIS and pre-filled JSON. Check them, or type them in.</p>
     <h2>About this return</h2>
     <div class="grid">
       ${select('filing.returnType', 'Type of return', [['original', 'First return for this year'], ['revised', 'Revising a return already filed']])}
@@ -684,6 +703,7 @@ async function copySummary() {
   catch { toast('Copy was blocked by the browser.'); }
 }
 
+// ---------- premium ----------
 // ---------- library ----------
 VIEWS.library = () => `
   <h1>ITR library</h1>
@@ -776,15 +796,21 @@ BIND.library = (root) => {
   reload();
 };
 
+Object.assign(PREMIUM, { VIEWS, BIND, LIVE, esc, inr, toast, save, go, nav, pdfjs, taxInput, chosenRegime, formChoice, setupDrop, num, today, exportJson, state: () => state });
+installPremium(PREMIUM);
+$('#menuBtn').addEventListener('click', () => document.body.classList.toggle('nav-open'));
+$('#scrim').addEventListener('click', () => document.body.classList.remove('nav-open'));
+
 // ---------- boot ----------
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); nav(g.dataset.go); }
 });
-$('#resetBtn').addEventListener('click', () => {
-  const b = $('#resetBtn');
-  if (b.dataset.armed) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } state = fresh(); lockerClear(); delete b.dataset.armed; b.textContent = 'Clear my data'; nav('start'); toast('All data and saved documents cleared from this device.'); return; }
+function resetClick(b) {
+  if (b.dataset.armed) { try { localStorage.removeItem(KEY); } catch { /* ignore */ } state = fresh(); lockerClear(); delete b.dataset.armed; b.textContent = 'Clear my data'; nav('home'); toast('All data and saved documents cleared from this device.'); return; }
   b.dataset.armed = '1'; b.textContent = 'Tap again to clear'; setTimeout(() => { delete b.dataset.armed; b.textContent = 'Clear my data'; }, 4000);
-});
+}
+$('#resetBtn').addEventListener('click', (e) => resetClick(e.currentTarget));
+$('#side').addEventListener('click', (e) => { const b = e.target.closest('[data-reset]'); if (b) resetClick(b); });
 let deferredInstall;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; $('#installBtn').hidden = false; });
 $('#installBtn').addEventListener('click', async () => { if (!deferredInstall) return; deferredInstall.prompt(); deferredInstall = null; $('#installBtn').hidden = true; });
@@ -793,4 +819,4 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
 }
 window.addEventListener('hashchange', go);
 renderDeadline();
-if (!location.hash && state.step && state.step !== 'start') location.hash = state.step; else go();
+go();

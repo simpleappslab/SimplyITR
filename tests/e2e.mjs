@@ -12,7 +12,7 @@ p.on('pageerror', (e) => errors.push(e.message));
 p.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await p.goto('http://localhost:8765/');
 await p.waitForSelector('h1');
-const go = async (k) => { await p.click(`[data-go="${k}"]`); await p.waitForFunction((k) => document.querySelector('[aria-current=step]')?.getAttribute('href') === '#' + k, k); };
+const go = async (k) => { await p.click(`main [data-go="${k}"]`); await p.waitForFunction((k) => document.body.dataset.page === k, k); };
 await p.screenshot({ path: shots + '/1-start.png' });
 await go('documents');
 await p.setInputFiles('#f16Input', new URL('./fixtures/form16-sample.pdf', import.meta.url).pathname);
