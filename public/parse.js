@@ -374,6 +374,146 @@ function parseAISText(text){
 }
 
 /* ============================================================
+   PRE-FILLED DATA (e-File > Income Tax Returns > Download Pre-filled
+   Data, the JSON the offline utility imports).
+   The department does not publish this file's layout as a stable
+   spec, and its key names follow the ITR schema in either case
+   (PersonalInfo or personalInfo). So the reader walks the whole
+   object and matches keys case-insensitively. Everything it finds
+   lands in editable fields tagged "Pre-filled".
+   ============================================================ */
+var OS_NATURE = { SAV:'savingsInterest', IFD:'depositInterest', TAX:'other', FAP:'familyPension',
+                  DIV:'dividend', '10(11)(iP)':'other', '10(11)(iiP)':'other', '10(12)(iP)':'other',
+                  '10(12)(iiP)':'other', OTH:'other' };
+
+function lowerKeys(o){
+  var m = {};
+  Object.keys(o).forEach(function(k){ m[k.toLowerCase()] = k; });
+  return function(k){ return m[k] != null ? o[m[k]] : undefined; };
+}
+function isoDate(v){
+  if (!v) return '';
+  var s = String(v).trim(), m;
+  if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return m[1]+'-'+m[2]+'-'+m[3];
+  if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/))) return m[3]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[1]).slice(-2);
+  return '';
+}
+
+function looksLikePrefill(obj){
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  var keys = JSON.stringify(Object.keys(obj)).toLowerCase();
+  if (/assessmentyear/.test(keys) && obj.personal) return false;              /* our own saved draft */
+  var deep = JSON.stringify(obj).slice(0, 400000).toLowerCase();
+  var hasPerson = /"personalinfo"|"assesseename"/.test(deep);
+  var hasPortal = /"tdsonsalar|"tdsonoththansal|"bankaccountdtls"|"addtnlbankdetails"|"taxpayment|"scheduletcs|"othersinc"/.test(deep);
+  return hasPerson && hasPortal;
+}
+
+function parsePrefillJson(obj, fyStartYear){
+  var out = { source:'Pre-filled data', personal:{}, banks:[], employers:[], deductors:[], challans:[],
+              tdsSalary:0, tdsOther:0, tcs:0, advanceTax:0, selfAssessmentTax:0,
+              otherSources:{ savingsInterest:0, depositInterest:0, dividend:0, familyPension:0, other:0 },
+              assessmentYear:'', found:[] };
+  var name = {};
+  function seen(k){ if (out.found.indexOf(k) < 0) out.found.push(k); }
+
+  function walk(node, path){
+    if (Array.isArray(node)) return node.forEach(function(x){ walk(x, path); });
+    if (!node || typeof node !== 'object') return;
+    var g = lowerKeys(node), p = path.join('.');
+    var inDeductor = /employer|deductor|collect|tds|tcs/.test(p);
+
+    /* identity */
+    var pan = g('pan');
+    if (!out.personal.pan && typeof pan === 'string' && /^[A-Z]{5}\d{4}[A-Z]$/.test(pan) && !inDeductor){ out.personal.pan = pan; seen('PAN'); }
+    ['firstname','middlename','surnameororgname'].forEach(function(k){
+      if (typeof g(k) === 'string' && !name[k] && !inDeductor) name[k] = g(k).trim();
+    });
+    var dob = g('dob') || g('dateofbirth');
+    if (!out.personal.dob && dob && isoDate(dob)){ out.personal.dob = isoDate(dob); seen('date of birth'); }
+    var email = g('emailaddress') || g('emailid');
+    if (!out.personal.email && typeof email === 'string' && /@/.test(email)){ out.personal.email = email; seen('email'); }
+    var mob = g('mobileno') || g('mobilenumber');
+    if (!out.personal.mobile && mob != null && /^\d{10}$/.test(String(mob))){ out.personal.mobile = String(mob); seen('mobile'); }
+    var aad = g('aadhaarcardno') || g('aadhaarno');
+    if (!out.personal.aadhaar && aad != null && /^\d{12}$/.test(String(aad).replace(/\s/g,''))) out.personal.aadhaar = String(aad).replace(/\s/g,'');
+    if (!out.personal.city && (g('cityortownordistrict') || g('residenceno')) && !inDeductor){
+      var line1 = [g('residenceno'), g('residencename'), g('roadorstreet')].filter(Boolean).join(', ');
+      out.personal.addressLine1 = line1;
+      out.personal.locality = g('localityorarea') || '';
+      out.personal.city = g('cityortownordistrict') || '';
+      var sc = g('statecode'); if (sc != null) out.personal.stateCode = ('0' + String(sc)).slice(-2);
+      var pin = g('pincode'); if (pin != null) out.personal.pincode = String(pin);
+      seen('address');
+    }
+    var ay = g('assessmentyear');
+    if (!out.assessmentYear && ay != null && /^\d{4}$/.test(String(ay))){
+      var y = +ay; out.assessmentYear = y + '-' + String(y + 1).slice(2);
+    }
+
+    /* bank accounts */
+    var ifsc = g('ifsccode') || g('ifsc');
+    if (typeof ifsc === 'string' && /^[A-Z]{4}0[A-Z0-9]{6}$/i.test(ifsc)){
+      var acc = String(g('bankaccountno') || g('accountno') || '');
+      if (!out.banks.some(function(b){ return b.ifsc === ifsc && b.accountNo === acc; })){
+        out.banks.push({ ifsc: ifsc.toUpperCase(), accountNo: acc, bankName: String(g('bankname') || ''),
+                         accountType: String(g('accounttype') || 'SB'), refund: /true|y/i.test(String(g('useforrefund') || '')) });
+        seen('bank account');
+      }
+    }
+
+    /* TDS on salary: one entry per employer */
+    if (g('totaltdssal') != null){
+      var emp = g('employerordeductororcollectdetl') || {}, ge = lowerKeys(emp);
+      var tds = num(g('totaltdssal'));
+      out.employers.push({ tan: ge('tan') || '', name: ge('employerordeductororcollectername') || '',
+                           salary: num(g('incchrgsal')), tds: tds });
+      out.tdsSalary += tds; seen('TDS on salary');
+      return;
+    }
+    /* TDS on other income: count what is claimed this year */
+    var claim = g('claimouttottdsonamtpaid'), tot = g('tottdsonamtpaid');
+    if ((claim != null || tot != null) && g('totaltdssal') == null){
+      var t2 = num(claim != null ? claim : tot);
+      out.tdsOther += t2;
+      out.deductors.push({ tan: g('tanofdeductor') || (lowerKeys(g('employerordeductororcollectdetl') || {})('tan')) || '',
+                           amountPaid: num(g('amtpaid') || g('grossamount')), tds: t2 });
+      seen('TDS on other income');
+      return;
+    }
+    /* TCS */
+    var tcs = g('amttcsclaimedthisyear') != null ? g('amttcsclaimedthisyear') : g('totaltcs');
+    if (tcs != null && /tcs/.test(p + ' ' + Object.keys(node).join(' ').toLowerCase())){
+      out.tcs += num(tcs); seen('TCS'); return;
+    }
+    /* challans: advance tax before 1 April of the assessment year, self-assessment after */
+    if (g('bsrcode') != null && (g('amt') != null || g('amount') != null)){
+      var d = isoDate(g('datedep') || g('dateofdeposit')), amt = num(g('amt') != null ? g('amt') : g('amount'));
+      var aprilAY = fyStartYear != null ? (fyStartYear + 1) + '-04-01' : null;
+      var kind = (aprilAY && d && d >= aprilAY) ? 'self-assessment' : 'advance';
+      out.challans.push({ bsr: String(g('bsrcode')), date: d, serial: String(g('srlnoofchaln') || ''), amount: amt, kind: kind });
+      if (kind === 'advance') out.advanceTax += amt; else out.selfAssessmentTax += amt;
+      seen('tax paid by challan');
+      return;
+    }
+    /* other sources, as ITR-1 codes them: SAV, IFD, DIV, FAP, TAX ... */
+    var nature = g('othsrcnaturedesc');
+    if (nature != null){
+      var key = OS_NATURE[String(nature)] || 'other';
+      out.otherSources[key] += num(g('othsrcothamount') != null ? g('othsrcothamount') : g('amount'));
+      seen('interest and other income');
+      return;
+    }
+    Object.keys(node).forEach(function(k){ walk(node[k], path.concat(k.toLowerCase())); });
+  }
+  walk(obj, []);
+  var nm = [name.firstname, name.middlename, name.surnameororgname].filter(Boolean);
+  if (nm.length){ out.personal.name = nm.join(' '); seen('name'); }
+  ['tdsSalary','tdsOther','tcs','advanceTax','selfAssessmentTax'].forEach(function(k){ out[k] = Math.round(out[k]); });
+  return out;
+}
+
+/* ============================================================
    26AS (text / CSV)
    ============================================================ */
 function parse26ASText(text){
@@ -518,6 +658,8 @@ return {
   parseForm16Text: parseForm16Text,
   parseAISJson: parseAISJson,
   parseAISText: parseAISText,
+  parsePrefillJson: parsePrefillJson,
+  looksLikePrefill: looksLikePrefill,
   parse26ASText: parse26ASText,
   parseCapitalGainsCSV: parseCapitalGainsCSV,
   parseCSV: parseCSV,

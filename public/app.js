@@ -31,7 +31,7 @@ var S = {
   taxesPaid: { tdsSalary:0, tdsOther:0, tcs:0, advanceTax:0, selfAssessmentTax:0, lateFee234F:0 },
   bank: { ifsc:'', bankName:'', accountNo:'', accountType:'SB' },
   regimeChoice: 'auto', computeInterest: false, monthsAfterDueDate: 0, deferredAdvanceTax: false,
-  docs: [], ais: null, form16s: [], as26: null, provenance: {},
+  docs: [], ais: null, form16s: [], as26: null, prefill: null, provenance: {},
   pnl: { trades: [], computed: [], fmv: {}, sources: [], applied: false, pending: null, lastError: '' },
   visited: {}
 };
@@ -516,7 +516,7 @@ function P_docs(){
         '<div class="callout good" style="max-width:700px"><b>Read on this device only</b>'+
         '<div>Files are parsed in the browser. Nothing is uploaded, and there is no server. Parsing is best-effort &mdash; Form 16 layouts differ between payroll providers &mdash; so every figure lands in an editable field tagged with where it came from.</div></div>'+
         '<div class="drop" id="drop"><b>Tap to choose files, or drop them here</b>'+
-        '<span class="mut" style="font-size:12.5px">Form 16 (PDF) &middot; AIS and TIS (JSON or PDF) &middot; Form 26AS (PDF or text)</span>'+
+        '<span class="mut" style="font-size:12.5px">Pre-filled data (JSON) &middot; Form 16 (PDF) &middot; AIS and TIS (JSON or PDF) &middot; Form 26AS (PDF or text)</span>'+
         '<input type="file" id="fileInput" multiple accept=".pdf,.json,.csv,.txt" class="hide"></div>';
       if (S.docs.length) out += '<div style="margin-top:var(--space-4)" id="filelist"></div>';
       out += '<details class="acc" style="margin-top:var(--space-4)"><summary>How to get AIS, TIS and 26AS from the portal</summary><div>'+
@@ -524,9 +524,10 @@ function P_docs(){
         '<li><b>AIS and TIS</b> &mdash; e-File &rarr; Income Tax Return &rarr; View AIS. Download JSON if offered, otherwise PDF. The PDF password is your PAN in lower case followed by your date of birth as DDMMYYYY.</li>'+
         '<li><b>Form 26AS</b> &mdash; e-File &rarr; Income Tax Return &rarr; View Form 26AS, which hands you to TRACES. Export as text or PDF.</li>'+
         '<li><b>Form 16</b> &mdash; from your employer, not the portal. Parts A and B may arrive separately; add both.</li>'+
+        '<li><b>Pre-filled data</b> &mdash; e-File &rarr; Income Tax Returns &rarr; Download Pre-filled Data, then pick the year. It fills your name, address, bank account, TDS, advance tax and interest in one go.</li>'+
         '</ol><p class="mut" style="font-size:12.5px;margin-top:10px">AIS is not gospel. Banks and registrars file it wrongly often enough that you should check every line against your own records.</p>'+
         '</div></details>';
-      if (S.form16s.length || S.ais || S.as26) out += '<div id="parsed"></div>';
+      if (S.form16s.length || S.ais || S.as26 || S.prefill) out += '<div id="parsed"></div>';
       return out;
     },
     wire: function(v){
@@ -559,6 +560,15 @@ function P_docs(){
             ['Deposit interest',a.interestDeposits],['Dividend',a.dividend],['Sale of securities',a.securitiesSale],
             ['Mutual fund transactions',a.mutualFundSale],['TDS reported',a.tdsTotal]].filter(function(r){return r[1];}))+
             '<p class="mut" style="font-size:12px;margin-top:8px">'+a.lines.length+' line items read. Sale values are gross proceeds, not gains.</p></div>'; }
+        if (S.prefill){ var pf=S.prefill;
+          out += '<div class="card"><h3>From the pre-filled data</h3>'+
+            (pf.personal.name ? '<div class="kv"><span>Name</span><b style="font-family:inherit">'+esc(pf.personal.name)+'</b></div>' : '')+
+            pf.employers.map(function(e){ return '<div class="kv"><span>'+esc(e.name||'Employer')+(e.tan?' ('+esc(e.tan)+')':'')+'</span><b>TDS &#8377;'+fmt(e.tds)+'</b></div>'; }).join('')+
+            kvRows([['TDS on other income',pf.tdsOther],['TCS',pf.tcs],['Advance tax',pf.advanceTax],['Self-assessment tax',pf.selfAssessmentTax],
+                    ['Savings interest',pf.otherSources.savingsInterest],['Deposit interest',pf.otherSources.depositInterest],['Dividend',pf.otherSources.dividend]]
+                   .filter(function(r){ return r[1]; }))+
+            (pf.banks.length>1 ? '<p class="mut" style="font-size:12px;margin-top:8px">'+pf.banks.length+' bank accounts in the file. The refund account is the first one marked for refunds.</p>' : '')+
+            '<p class="mut" style="font-size:12px;margin-top:8px">Only empty fields were filled. Salary is not taken from this file because it reports salary after deductions; use Form 16 for the gross figure.</p></div>'; }
         if (S.as26) out += '<div class="card"><h3>From Form 26AS</h3>'+kvRows([['TDS on salary (s.192)',S.as26.tdsSalary],
           ['TDS other',S.as26.tdsOther],['TCS',S.as26.tcs],['Advance tax',S.as26.advanceTax],['Self-assessment tax',S.as26.selfAssessmentTax]])+'</div>';
         pv.innerHTML = out;
@@ -584,6 +594,14 @@ async function processDoc(file, rec){
   if (ext==='json'){
     var o = JSON.parse(await file.text());
     if (o && o.assessmentYear && o.personal){ deepMerge(S,o); rec.kind='Saved draft'; rec.status='ok'; rec.message='draft loaded'; return; }
+    if (P.looksLikePrefill(o)){
+      var pf = P.parsePrefillJson(o, targetFyStart()); S.prefill = pf; var n2 = applyPrefill(pf);
+      rec.kind='Pre-filled data'; rec.status='ok';
+      rec.message = n2 ? n2+' field'+(n2===1?'':'s')+' filled: '+pf.found.join(', ') : 'read, but every field it holds was already filled';
+      if (pf.assessmentYear && pf.assessmentYear !== S.assessmentYear)
+        rec.message += '. This file is for AY '+pf.assessmentYear+', and you are filing for AY '+S.assessmentYear+'.';
+      return;
+    }
     S.ais = P.parseAISJson(o); applyAIS(S.ais);
     rec.kind='AIS / TIS'; rec.status='ok'; rec.message=S.ais.lines.length+' lines'; return;
   }
@@ -647,6 +665,35 @@ function applyAIS(a){
   if (a.salary && !S.salary.gross){ S.salary.gross=Math.round(a.salary); prov('salary.gross','ais','AIS'); S.answers.hasSalary=true; }
   if (a.interestSavings || a.interestDeposits || a.dividend) S.answers.hasOtherSources = true;
   save();
+}
+/* Fill what is still empty from the pre-filled JSON. A figure already
+   typed, or read from Form 16 or 26AS, is left alone. Returns the count. */
+function applyPrefill(pf){
+  var filled = 0;
+  function fill(path, v, label){
+    if (v == null || v === '' || v === 0) return;
+    var cur = get(path);
+    if (cur != null && cur !== '' && cur !== 0) return;
+    set(path, v); prov(path, 'prefill', label || 'Pre-filled'); filled++;
+  }
+  var p = pf.personal || {};
+  ['name','pan','dob','email','mobile','aadhaar','addressLine1','locality','city','stateCode','pincode'].forEach(function(k){
+    fill('personal.'+k, p[k]); });
+  var b = pf.banks.filter(function(x){ return x.refund; })[0] || pf.banks[0];
+  if (b && !S.bank.accountNo){
+    S.bank.ifsc = b.ifsc; S.bank.accountNo = b.accountNo; S.bank.bankName = b.bankName;
+    S.bank.accountType = /^(SB|CA|CC|OD|NRO)$/.test(b.accountType) ? b.accountType : 'SB'; filled++;
+  }
+  if (!S.as26){
+    fill('taxesPaid.tdsSalary', pf.tdsSalary); fill('taxesPaid.tdsOther', pf.tdsOther); fill('taxesPaid.tcs', pf.tcs);
+    fill('taxesPaid.advanceTax', pf.advanceTax); fill('taxesPaid.selfAssessmentTax', pf.selfAssessmentTax);
+  }
+  var os = pf.otherSources;
+  Object.keys(os).forEach(function(k){ fill('otherSources.'+k, Math.round(os[k])); });
+  if (os.savingsInterest || os.depositInterest || os.dividend || os.familyPension) S.answers.hasOtherSources = true;
+  if (pf.employers.length) S.answers.hasSalary = true;
+  save();
+  return filled;
 }
 function applyAS26(x){
   [['tdsSalary','tdsSalary'],['tdsOther','tdsOther'],['tcs','tcs'],['advanceTax','advanceTax'],['selfAssessmentTax','selfAssessmentTax']]

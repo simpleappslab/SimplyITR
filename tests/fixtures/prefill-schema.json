@@ -1,0 +1,6 @@
+{"ITR":{"ITR1":{"Form_ITR1":{"FormName":"ITR-1","AssessmentYear":"2026"},
+ "PersonalInfo":{"AssesseeName":{"FirstName":"ASHA","SurNameOrOrgName":"RAO"},"PAN":"ABCDE1234F","DOB":"14/05/1988",
+   "Address":{"ResidenceNo":"4B","CityOrTownOrDistrict":"Pune","StateCode":"18","PinCode":411001,"EmailAddress":"asha@example.com","MobileNo":9876543210}},
+ "TDSonSalaries":{"TDSonSalary":[{"EmployerOrDeductorOrCollectDetl":{"TAN":"PNEA12345B","EmployerOrDeductorOrCollecterName":"GAMMA LTD"},"IncChrgSal":950000,"TotalTDSSal":31200}]},
+ "ScheduleTCS":{"TCS":[{"EmployerOrDeductorOrCollectDetl":{"TAN":"MUMX11111X"},"TotalTCS":5000,"AmtTCSClaimedThisYear":5000}]},
+ "Refund":{"BankAccountDtls":{"AddtnlBankDetails":[{"IFSCCode":"SBIN0001234","BankName":"State Bank of India","BankAccountNo":"30012345678","AccountType":"SB","UseForRefund":"true"}]}}}}}
