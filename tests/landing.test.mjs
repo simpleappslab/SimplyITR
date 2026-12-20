@@ -10,13 +10,16 @@ const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../public/welcome'
 const html = readFileSync(resolve(dir, 'index.html'), 'utf8');
 
 test('landing page loads nothing from another origin', () => {
-  const loads = [...html.matchAll(/<(?:script|img|link|iframe|source|video|audio)\b[^>]*?\s(?:src|href)="([^"]+)"/gi)].map(m => m[1]);
+  // rel=canonical names the page's own address; it is not a load.
+  const loads = [...html.matchAll(/<(?:script|img|link|iframe|source|video|audio)\b[^>]*?\s(?:src|href)="([^"]+)"[^>]*>/gi)]
+    .filter(m => !/rel="canonical"/.test(m[0])).map(m => m[1]);
   assert.ok(loads.length > 0);
   for (const u of loads) assert.ok(!/^(https?:)?\/\//i.test(u), 'external resource: ' + u);
   assert.ok(!/@import|url\(\s*["']?(https?:)?\/\//i.test(html), 'external CSS resource');
 });
 
-test('links into the app and to local files resolve', () => {
+test('images and links into the app resolve', () => {
+  for (const m of html.matchAll(/<img\b[^>]*\ssrc="([^"]+)"/gi)) assert.ok(existsSync(resolve(dir, m[1])), 'missing image ' + m[1]);
   const hrefs = [...html.matchAll(/<a\b[^>]*\shref="([^"]+)"/gi)].map(m => m[1]);
   assert.ok(hrefs.includes('../'), 'no link into the app');
   for (const h of hrefs) {
