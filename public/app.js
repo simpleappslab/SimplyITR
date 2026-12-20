@@ -22,7 +22,7 @@ var S = {
   capitalGains: { stcg111A_post23Jul2024:0, stcg111A_pre23Jul2024:0, stcgOtherSlabRate:0,
                   ltcg112A_post23Jul2024:0, ltcg112A_pre23Jul2024:0, ltcg112_at125:0, ltcg112_at20Indexed:0, exemptions54:0 },
   otherSources: { savingsInterest:0, depositInterest:0, dividend:0, familyPension:0, lottery115BB:0, other:0, agricultural:0 },
-  business: { netProfit:0, section:'44AD', turnoverBanking:0, turnoverCash:0, grossReceipts:0, tradeName:'', natureCode:'' },
+  business: { netProfit:0, speculativeProfit:0, section:'44AD', turnoverBanking:0, turnoverCash:0, grossReceipts:0, tradeName:'', natureCode:'' },
   vda: { netIncome:0 },
   answers: {}, deductions: {}, relief: { s89:0, s90_91:0 },
   taxesPaid: { tdsSalary:0, tdsOther:0, tcs:0, advanceTax:0, selfAssessmentTax:0, lateFee234F:0 },
@@ -153,7 +153,7 @@ function ageFromDob(dob){
 function buildInput(){
   var i = JSON.parse(JSON.stringify(S));
   i.age = ageFromDob(S.personal.dob);
-  i.dueDate = (T.YEAR_RULES[S.assessmentYear]||{}).dueDate;
+  i.dueDate = T.dueDateFor(S.assessmentYear, formResult().form, S.answers.isAudit === true);
   return i;
 }
 function comparison(){ return T.compare(buildInput()); }
@@ -259,7 +259,7 @@ function P_start(){
           var r = T.YEAR_RULES[k];
           return '<button class="opt'+(S.assessmentYear===k?' on':'')+'" data-ay="'+k+'" type="button">'+
             '<span class="ring"><i></i></span><span class="t"><b>'+esc(r.label)+'</b>'+
-            '<span>Governed by the '+esc(r.act)+'. Due '+fmtDate(r.dueDate)+', belated until '+fmtDate(r.belatedDate)+'.</span></span></button>';
+            '<span>Governed by the '+esc(r.act)+'. Due '+fmtDate(r.dueDate)+' ('+fmtDate(r.dueDateBusiness)+' for ITR-3 and ITR-4 without audit, '+fmtDate(r.dueDateAudit)+' for audit cases), belated until '+fmtDate(r.belatedDate)+'.</span></span></button>';
         }).join('')+'</div>'+
         (d >= 0 && d < 30
           ? '<div class="callout '+(d<12?'bad':'warn')+'" style="max-width:640px"><b>'+d+' day'+(d===1?'':'s')+' left to file a belated return</b>'+
@@ -697,7 +697,7 @@ function P_house(){
             : money('houseProperties.'+i+'.annualRent','Annual rent received or receivable')+
               money('houseProperties.'+i+'.unrealisedRent','Rent that could not be realised','New field for AY 2026-27. Deducted before the 30% standard deduction.')+
               money('houseProperties.'+i+'.municipalTax','Municipal tax actually paid','Only if paid by you during the year, not merely charged.')+
-              money('houseProperties.'+i+'.interest','Home loan interest paid','No cap for a let-out property, but the resulting loss set off against other income is limited to \u20b92,00,000 a year.')+
+              money('houseProperties.'+i+'.interest','Home loan interest paid','No cap for a let-out property. Under the old regime the loss set off against other income is limited to \u20b92,00,000 a year; under the new regime none of it can be set off, and it is carried forward.')+
               money('houseProperties.'+i+'.arrears35A','Arrears or unrealised rent received','30% of this is deducted automatically.'))+
           '</div></details>'; }).join('');
     },
@@ -722,7 +722,8 @@ function P_business(){
           money('business.netProfit','Income to declare','Raise it if your actual profit is higher.');
         if (!S.business.netProfit && auto){ S.business.netProfit = Math.round(auto); save(); }
       } else {
-        out += money('business.netProfit','Net profit from business or profession','From your profit and loss account, after allowable expenses and depreciation.');
+        out += money('business.netProfit','Net profit from business or profession','From your profit and loss account, after allowable expenses and depreciation. Includes F&O, which is non-speculative.');
+        if (a.hasFnO) out += money('business.speculativeProfit','Intraday equity profit or loss (speculative)','Enter a loss as a negative figure. A speculative loss is set off only against speculative profit and is otherwise carried forward.');
         if (a.hasFnO) out += '<div class="callout warn"><b>F&amp;O and intraday</b><div>For AY 2026-27, ITR-3 asks for F&amp;O turnover and profit separately. F&amp;O turnover is the absolute sum of profits and losses, not contract value. Intraday equity is speculative business income and its losses can only be set off against speculative gains.</div></div>';
         if (S.business.fnoTurnover) out += kvRows([['F&O turnover (absolute profit basis)', S.business.fnoTurnover],['Intraday turnover', S.business.speculativeTurnover]]);
       }
@@ -1041,17 +1042,23 @@ function applyPnl(sum){
     if (val) prov('capitalGains.'+k,'parsed','imported'); else delete S.provenance['capitalGains.'+k]; });
   if (sum.totals.vda115BBH){ S.vda.netIncome=Math.round(sum.totals.vda115BBH); S.answers.hasVDA=true; }
   if (keys.some(function(k){ return sum.totals[k]; })) S.answers.hasCapitalGains=true;
-  var biz=0;
-  if (sum.speculative.netPnl){ biz+=sum.speculative.netPnl; S.answers.hasFnO=true; }
-  if (sum.fno.netPnl){ biz+=sum.fno.netPnl; S.answers.hasFnO=true; S.answers.hasBusiness=true; }
-  if (biz){ S.business.netProfit=Math.round(biz); S.business.fnoTurnover=sum.fno.turnover;
-            S.business.speculativeTurnover=sum.speculative.turnover; prov('business.netProfit','parsed','imported'); }
-  var loss = sum.fifo && (sum.fifo.losses.shortTerm || sum.fifo.losses.longTerm);
+  /* intraday is speculative business income and is kept apart from F&O:
+     a speculative loss may only be set off against speculative profit (s.73) */
+  var biz = sum.speculative.netPnl || sum.fno.netPnl;
+  if (sum.speculative.netPnl){ S.business.speculativeProfit=Math.round(sum.speculative.netPnl); S.answers.hasFnO=true;
+                               prov('business.speculativeProfit','parsed','imported'); }
+  if (sum.fno.netPnl){ S.business.netProfit=Math.round(sum.fno.netPnl); S.answers.hasFnO=true; S.answers.hasBusiness=true;
+                       prov('business.netProfit','parsed','imported'); }
+  if (biz){ S.business.fnoTurnover=sum.fno.turnover; S.business.speculativeTurnover=sum.speculative.turnover; }
+  /* only a loss left after this year's set-off is carried forward; one losing
+     trade inside an overall gain is not */
+  var cgLeft = T.computeRegime({ assessmentYear:S.assessmentYear, capitalGains:S.capitalGains }, 'new').capitalGains.lossCarriedForward;
+  var loss = cgLeft.shortTerm > 0 || cgLeft.longTerm > 0 || sum.speculative.netPnl < 0;
   if (loss) S.answers.hasBroughtForwardLoss=true;
   S.pnl.applied=true; save(); render();
   say('Applied','The capital gains figures now carry these values'+
     (biz?', and intraday and F&O P&L has gone to business income':'')+
-    (loss?'. A capital loss was found, so the return is marked as carrying losses forward — that needs ITR-2 or ITR-3 and a return filed on time.':'.'));
+    (loss?'. A loss is left after this year\u2019s set-off, so the return is marked as carrying losses forward — that needs ITR-2 or ITR-3 and a return filed on time.':'.'));
 }
 
 function P_cg(){
@@ -1228,10 +1235,11 @@ function P_compute(){
       if (r.houseProperty.rows.length){
         out += row('<b>House property</b>',null);
         r.houseProperty.rows.forEach(function(x,i){ out += row('Property '+(i+1)+' ('+x.type+')',x.income,'sub'); });
-        if (r.houseProperty.lossCarriedForward) out += row('Loss carried forward (set-off capped at \u20b92,00,000)',-r.houseProperty.lossCarriedForward,'sub');
+        if (r.houseProperty.lossCarriedForward) out += row(r.regime==='new' ? 'Loss carried forward (no set-off under the new regime)' : 'Loss carried forward (set-off capped at \u20b92,00,000)',-r.houseProperty.lossCarriedForward,'sub');
         out += row('Income from house property',r.houseProperty.net);
       }
       if (r.businessIncome) out += row('Profits and gains of business or profession',r.businessIncome);
+      if (r.lossesCarriedForward && r.lossesCarriedForward.speculative) out += row('Intraday loss carried forward (speculative, s.73)',-r.lossesCarriedForward.speculative,'sub');
       if (r.capitalGains.buckets.length){
         out += row('<b>Capital gains</b>',null);
         r.capitalGains.buckets.forEach(function(b){ out += row(esc(b.label),b.amount,'sub'); });
@@ -1239,6 +1247,7 @@ function P_compute(){
         if (r.capitalGains.exemptions54) out += row('Less: exemption u/s 54 / 54EC / 54F',-r.capitalGains.exemptions54,'sub');
         out += row('Income from capital gains',r.capitalGains.total);
       }
+      if (r.vdaIncome) out += row('Income from virtual digital assets u/s 115BBH',r.vdaIncome);
       if (r.otherSources.normalTotal || r.otherSources.specialTotal){
         out += row('<b>Other sources</b>',null);
         [['Savings interest','savingsInterest'],['Deposit interest','depositInterest'],['Dividend','dividend'],
@@ -1414,6 +1423,7 @@ function computationSheet(r, cmp, fr){
   if (r.houseProperty.rows.length) line('Income from house property', r.houseProperty.net);
   if (r.businessIncome) line('Profits and gains of business or profession', r.businessIncome);
   if (r.capitalGains.total) line('Capital gains', r.capitalGains.total);
+  if (r.vdaIncome) line('Virtual digital assets u/s 115BBH', r.vdaIncome);
   if (r.otherSources.normalTotal) line('Income from other sources', r.otherSources.normalTotal - r.familyPensionDeduction);
   rule(); line('GROSS TOTAL INCOME', r.grossTotalIncome); rule();
   Object.keys(r.deductions.items||{}).forEach(function(k){ if (k.indexOf('__')===0) return;

@@ -40,26 +40,30 @@ var YEAR_RULES = {
     label: 'AY 2026-27 (FY 2025-26)',
     act: 'Income-tax Act, 1961',
     dueDate: '2026-07-31', belatedDate: '2026-12-31', revisedDate: '2027-03-31',
+    /* ITR-3/ITR-4 without audit moved to 31 Aug (Finance Act 2026); audit cases
+       extended by CBDT from 31 Oct to 21 Nov 2026. */
+    dueDateBusiness: '2026-08-31', dueDateAudit: '2026-11-21',
     newRegime: { slabs: NEW_SLABS, std: 75000, rebateLimit: 1200000, rebateMax: 60000,
                  surcharge: SUR_NEW, familyPensionDed: 25000 },
     oldRegime: { slabs: OLD_SLABS, std: 50000, rebateLimit: 500000, rebateMax: 12500,
                  surcharge: SUR_OLD, familyPensionDed: 15000 },
     cess: 0.04,
     cg: { stcg111A: 0.20, stcg111A_pre: 0.15, ltcg112A: 0.125, ltcg112A_pre: 0.10,
-          ltcg112A_exempt: 125000, ltcg112: 0.125, ltcg112_indexed: 0.20, lottery115BB: 0.30 },
+          ltcg112A_exempt: 125000, ltcg112: 0.125, ltcg112_indexed: 0.20, lottery115BB: 0.30, vda115BBH: 0.30 },
     nps80CCD2_new: 0.14, nps80CCD2_old: 0.10
   },
   '2027-28': {
     label: 'AY 2027-28 (FY 2026-27)',
     act: 'Income-tax Act, 2025',
     dueDate: '2027-07-31', belatedDate: '2027-12-31', revisedDate: '2028-03-31',
+    dueDateBusiness: '2027-08-31', dueDateAudit: '2027-10-31',
     newRegime: { slabs: NEW_SLABS, std: 75000, rebateLimit: 1200000, rebateMax: 60000,
                  surcharge: SUR_NEW, familyPensionDed: 25000 },
     oldRegime: { slabs: OLD_SLABS, std: 50000, rebateLimit: 500000, rebateMax: 12500,
                  surcharge: SUR_OLD, familyPensionDed: 15000 },
     cess: 0.04,
     cg: { stcg111A: 0.20, stcg111A_pre: 0.15, ltcg112A: 0.125, ltcg112A_pre: 0.10,
-          ltcg112A_exempt: 125000, ltcg112: 0.125, ltcg112_indexed: 0.20, lottery115BB: 0.30 },
+          ltcg112A_exempt: 125000, ltcg112: 0.125, ltcg112_indexed: 0.20, lottery115BB: 0.30, vda115BBH: 0.30 },
     nps80CCD2_new: 0.14, nps80CCD2_old: 0.10
   }
 };
@@ -93,7 +97,7 @@ function ageBand(age){
 
 function basicExemption(regime, band, rules){
   if (regime === 'new') return rules.newRegime.slabs[0][0];           // 4,00,000 for everyone
-  return rules.oldRegime.slabs[band][0];                              // 2.5L / 3L / 5L
+  return rules.oldRegime.slabs[band][0][0];                           // 2.5L / 3L / 5L
 }
 
 function surchargeRate(totalIncome, table){
@@ -106,12 +110,27 @@ function surchargeThresholdBelow(totalIncome, table){
   return th;
 }
 
+/* Due date u/s 139(1) for this return: ITR-1/ITR-2 31 Jul, ITR-3/ITR-4
+   without audit 31 Aug, audit cases later. */
+function dueDateFor(ay, form, audit){
+  var r = YEAR_RULES[ay] || YEAR_RULES['2026-27'];
+  if (audit) return r.dueDateAudit || r.dueDate;
+  if (form === 'ITR-3' || form === 'ITR-4') return r.dueDateBusiness || r.dueDate;
+  return r.dueDate;
+}
+
+function isGovtEmployee(input){
+  if (input.employerType === 'GOV') return true;
+  var cat = (input.personal || {}).employerCategory;
+  return cat === 'CGOV' || cat === 'SGOV';
+}
+
 /* ============================================================
    Chapter VI-A
    ============================================================ */
-function chapterVIA(input, regime, rules, gti){
+function chapterVIA(input, regime, rules, gti, seniorResident){
   var d = input.deductions || {};
-  var out = {}, total = 0, disallowed = {};
+  var out = {}, total = 0, disallowed = {}, notEligible = {};
 
   function put(key, amount, cap){
     var amt = Math.max(0, n(amount));
@@ -132,7 +151,7 @@ function chapterVIA(input, regime, rules, gti){
   // 80CCD(2) employer NPS: 14% of salary (new regime) / 10% (old), govt employees 14% both
   var salaryForNps = n(input.salary && input.salary.basicPlusDA);
   var npsPct = (regime === 'new') ? rules.nps80CCD2_new
-             : (input.employerType === 'GOV' ? 0.14 : rules.nps80CCD2_old);
+             : (isGovtEmployee(input) ? 0.14 : rules.nps80CCD2_old);
   var npsCap = salaryForNps > 0 ? salaryForNps * npsPct : n(d.s80CCD2);
   put('s80CCD2', d.s80CCD2, npsCap);
 
@@ -147,8 +166,14 @@ function chapterVIA(input, regime, rules, gti){
   put('s80GG', d.s80GG, 60000);
   put('s80GGA', d.s80GGA);
   put('s80GGC', d.s80GGC);
-  put('s80TTA', d.s80TTA, 10000);
-  put('s80TTB', d.s80TTB, 50000);
+  // 80TTB is only for resident senior citizens, and they lose 80TTA in exchange
+  if (seniorResident){
+    if (n(d.s80TTA) > 0) notEligible.s80TTA = n(d.s80TTA);
+    put('s80TTB', d.s80TTB, 50000);
+  } else {
+    put('s80TTA', d.s80TTA, 10000);
+    if (n(d.s80TTB) > 0) notEligible.s80TTB = n(d.s80TTB);
+  }
   put('s80U', d.s80U, 125000);
   put('s80CCH', d.s80CCH);
   put('s80JJAA', d.s80JJAA);
@@ -159,7 +184,7 @@ function chapterVIA(input, regime, rules, gti){
     total = gtiForVIA;
     out.__cappedToGTI = true;
   }
-  return { items: out, total: total, disallowedInNewRegime: disallowed };
+  return { items: out, total: total, disallowedInNewRegime: disallowed, notEligible: notEligible };
 }
 
 /* ============================================================
@@ -223,54 +248,86 @@ function computeHouseProperty(input, regime){
       if (inc < 0) letOutLoss += -inc;
     }
   });
-  // Loss from house property set off against other heads capped at 2,00,000 (both regimes).
-  // Under the new regime, SOP interest is nil, so typically only let-out loss remains.
+  // Old regime: loss set off against other heads capped at 2,00,000 (s.71(3A)).
+  // New regime: no set-off against any other head (s.115BAC(2)); the loss can
+  // only be carried forward against future house-property income.
   var rawLoss = total < 0 ? -total : 0;
-  var allowedLoss = Math.min(rawLoss, 200000);
+  var allowedLoss = regime === 'new' ? 0 : Math.min(rawLoss, 200000);
   var carriedForward = rawLoss - allowedLoss;
-  var netAfterCap = total < 0 ? -allowedLoss : total;
+  var netAfterCap = total < 0 ? (allowedLoss ? -allowedLoss : 0) : total;
   return { rows: rows, gross: total, lossSetOff: allowedLoss,
            lossCarriedForward: carriedForward, net: netAfterCap };
 }
 
-function computeCapitalGains(input, rules){
+/* Capital gains, after:
+   1. intra-head set-off (s.70): short-term loss against any gain, long-term
+      loss against long-term gain only;
+   2. set-off of losses from other heads (s.71), passed in as otherHeadLoss;
+   3. the s.112A exemption, applied to what is left of the 112A gains.
+   Losses are absorbed by the highest-rate gains first, and by 112A gains last
+   since those carry the annual exemption. */
+function computeCapitalGains(input, rules, otherHeadLoss){
   var cg = input.capitalGains || {};
   var c = rules.cg;
-  var stcg111A_post = n(cg.stcg111A_post23Jul2024);
-  var stcg111A_pre  = n(cg.stcg111A_pre23Jul2024);
-  var stcgSlab      = n(cg.stcgOtherSlabRate);          // debt MF, property <24m, unlisted etc.
-  var ltcg112A_post = n(cg.ltcg112A_post23Jul2024);
-  var ltcg112A_pre  = n(cg.ltcg112A_pre23Jul2024);
-  var ltcg112_flat  = n(cg.ltcg112_at125);              // property/other @12.5% no indexation
-  var ltcg112_index = n(cg.ltcg112_at20Indexed);        // resident property pre-23Jul24 option
   var exemptions    = n(cg.exemptions54);               // 54/54F/54EC claimed
 
-  // 1.25L exemption applies across all 112A gains
-  var ltcg112A_gross = ltcg112A_post + ltcg112A_pre;
-  var exempt112A = Math.min(ltcg112A_gross, c.ltcg112A_exempt);
+  var all = [
+    { key:'stcg111A_post', src:'stcg111A_post23Jul2024', label:'STCG u/s 111A (on/after 23-Jul-2024)', rate: c.stcg111A, special:true, lt:false },
+    { key:'stcg111A_pre',  src:'stcg111A_pre23Jul2024',  label:'STCG u/s 111A (before 23-Jul-2024)',   rate: c.stcg111A_pre, special:true, lt:false },
+    { key:'ltcg112A_post', src:'ltcg112A_post23Jul2024', label:'LTCG u/s 112A (on/after 23-Jul-2024)', rate: c.ltcg112A, special:true, lt:true, s112A:true },
+    { key:'ltcg112A_pre',  src:'ltcg112A_pre23Jul2024',  label:'LTCG u/s 112A (before 23-Jul-2024)',   rate: c.ltcg112A_pre, special:true, lt:true, s112A:true },
+    { key:'ltcg112_flat',  src:'ltcg112_at125',          label:'LTCG u/s 112 @ 12.5% (no indexation)', rate: c.ltcg112, special:true, lt:true },
+    { key:'ltcg112_index', src:'ltcg112_at20Indexed',    label:'LTCG u/s 112 @ 20% (with indexation)', rate: c.ltcg112_indexed, special:true, lt:true },
+    { key:'stcgSlab',      src:'stcgOtherSlabRate',      label:'STCG taxed at slab rates',             rate: null, special:false, lt:false }
+  ];
+  var stLoss = 0, ltLoss = 0, grossGains = 0;
+  all.forEach(function(b){
+    b.amount = n(cg[b.src]);
+    if (b.amount < 0){ if (b.lt) ltLoss += -b.amount; else stLoss += -b.amount; b.amount = 0; }
+    grossGains += b.amount;
+  });
+  var stLossIn = stLoss, ltLossIn = ltLoss;
+
+  function order(list){
+    return list.slice().sort(function(x, y){
+      return (x.s112A ? 1 : 0) - (y.s112A ? 1 : 0) ||
+             (y.rate == null ? 0.30 : y.rate) - (x.rate == null ? 0.30 : x.rate);
+    });
+  }
+  function absorb(list, loss){
+    order(list).forEach(function(b){
+      var u = Math.min(b.amount, loss); b.amount -= u; loss -= u;
+    });
+    return loss;
+  }
+  ltLoss = absorb(all.filter(function(b){ return b.lt; }), ltLoss);
+  stLoss = absorb(all, stLoss);
+  var otherIn = Math.max(0, n(otherHeadLoss));
+  var otherLeft = absorb(all, otherIn);
+
+  /* 1.25L exemption applies across all 112A gains, post-cut-off first */
+  var post = all[2], pre = all[3];
+  var exempt112A = Math.min(post.amount + pre.amount, c.ltcg112A_exempt);
   var remain = exempt112A;
-  var t112A_post = ltcg112A_post, t112A_pre = ltcg112A_pre;
-  var usePost = Math.min(t112A_post, remain); t112A_post -= usePost; remain -= usePost;
-  var usePre  = Math.min(t112A_pre, remain);  t112A_pre  -= usePre;
+  var usePost = Math.min(post.amount, remain); post.amount -= usePost; remain -= usePost;
+  pre.amount -= Math.min(pre.amount, remain);
 
-  var buckets = [
-    { key:'stcg111A_post', label:'STCG u/s 111A (on/after 23-Jul-2024)', amount: stcg111A_post, rate: c.stcg111A, special:true },
-    { key:'stcg111A_pre',  label:'STCG u/s 111A (before 23-Jul-2024)',   amount: stcg111A_pre,  rate: c.stcg111A_pre, special:true },
-    { key:'ltcg112A_post', label:'LTCG u/s 112A (on/after 23-Jul-2024)', amount: t112A_post,    rate: c.ltcg112A, special:true },
-    { key:'ltcg112A_pre',  label:'LTCG u/s 112A (before 23-Jul-2024)',   amount: t112A_pre,     rate: c.ltcg112A_pre, special:true },
-    { key:'ltcg112_flat',  label:'LTCG u/s 112 @ 12.5% (no indexation)', amount: ltcg112_flat,  rate: c.ltcg112, special:true },
-    { key:'ltcg112_index', label:'LTCG u/s 112 @ 20% (with indexation)', amount: ltcg112_index, rate: c.ltcg112_indexed, special:true },
-    { key:'stcgSlab',      label:'STCG taxed at slab rates',             amount: stcgSlab,      rate: null, special:false }
-  ].filter(function(b){ return b.amount > 0; });
-
-  var specialTotal = buckets.filter(function(b){return b.special;})
-                            .reduce(function(a,b){return a + b.amount;},0);
-  var slabTotal = stcgSlab;
-  var grossCG = stcg111A_post + stcg111A_pre + stcgSlab + ltcg112A_gross + ltcg112_flat + ltcg112_index;
+  var buckets = all.filter(function(b){ return b.amount > 0; }).map(function(b){
+    return { key:b.key, label:b.label, amount:b.amount, rate:b.rate, special:b.special };
+  });
+  var specialTotal = buckets.filter(function(b){ return b.special; })
+                            .reduce(function(s, b){ return s + b.amount; }, 0);
+  var slabTotal = all[6].amount;
+  var afterSetOff = specialTotal + slabTotal;
 
   return { buckets: buckets, exempt112A: exempt112A, specialTotal: specialTotal,
            slabTotal: slabTotal, exemptions54: exemptions,
-           total: Math.max(0, grossCG - exempt112A - exemptions) };
+           setOff: { shortTermLoss: stLossIn - stLoss, longTermLoss: ltLossIn - ltLoss,
+                     otherHeads: otherIn - otherLeft },
+           otherHeadLossLeft: otherLeft,
+           lossCarriedForward: { shortTerm: stLoss, longTerm: ltLoss },
+           grossGains: grossGains,
+           total: Math.max(0, afterSetOff - exemptions) };
 }
 
 function computeOtherSources(input, rules){
@@ -297,25 +354,51 @@ function computeOtherSources(input, rules){
 function computeRegime(input, regime){
   var rules = YEAR_RULES[input.assessmentYear] || YEAR_RULES['2026-27'];
   var cfg = regime === 'new' ? rules.newRegime : rules.oldRegime;
-  var band = ageBand(n(input.age));
-  var isResident = (input.residentialStatus || 'RES') === 'RES';
+  // RNOR is a resident too: 87A, the basic-exemption set-off and the senior
+  // slabs are for residents (ordinarily resident or not), never non-residents.
+  var isResident = (input.residentialStatus || 'RES') !== 'NR';
+  var band = isResident ? ageBand(n(input.age)) : 'normal';
 
   var sal = computeSalary(input, regime, rules);
   var hp  = computeHouseProperty(input, regime);
-  var cg  = computeCapitalGains(input, rules);
   var os  = computeOtherSources(input, rules);
-  var biz = n((input.business||{}).netProfit);
+
+  // Business: speculative (intraday) loss can only be set off against
+  // speculative profit (s.73), so it is carried forward, never netted with F&O.
+  var bz = input.business || {};
+  var nonSpec = n(bz.netProfit), spec = n(bz.speculativeProfit);
+  var specLossCF = spec < 0 ? -spec : 0;
+  var biz = nonSpec + Math.max(0, spec);
 
   // family pension deduction (1/3 or cap)
   var fpDed = 0;
   if (os.familyPension > 0) fpDed = Math.min(os.familyPension/3, cfg.familyPensionDed);
 
-  var normalIncome0 = sal.net + hp.net + biz + (os.normalTotal - fpDed) + cg.slabTotal;
-  var specialIncome = cg.specialTotal + os.specialTotal;
-  var gti = Math.max(0, normalIncome0) + specialIncome;
+  /* Inter-head set-off (s.71). House-property loss may reduce any head;
+     business loss any head except salary (s.71(2A)). What is left of either
+     goes against capital gains, and only then is carried forward. */
+  var salNet = sal.net, osNet = os.normalTotal - fpDed;
+  var hpInc = Math.max(0, hp.net), hpLoss = Math.max(0, -hp.net);
+  var bizInc = Math.max(0, biz), bizLoss = Math.max(0, -biz);
+  var useSal = Math.min(salNet, hpLoss); salNet -= useSal; hpLoss -= useSal;
+  var headLoss = hpLoss + bizLoss;
+  var u;
+  u = Math.min(osNet, headLoss);  osNet  -= u; headLoss -= u;
+  u = Math.min(hpInc, headLoss);  hpInc  -= u; headLoss -= u;
+  u = Math.min(bizInc, headLoss); bizInc -= u; headLoss -= u;
+  var cg  = computeCapitalGains(input, rules, headLoss);
+  var unabsorbed = cg.otherHeadLossLeft;
+  var hpCF = Math.min(hpLoss, unabsorbed);                // house-property loss absorbed last
+  var bizCF = unabsorbed - hpCF;
+
+  var vda = Math.max(0, n((input.vda||{}).netIncome));    // s.115BBH: losses are ignored
+
+  var normalIncome0 = salNet + hpInc + bizInc + osNet + cg.slabTotal;
+  var specialIncome = cg.specialTotal + os.specialTotal + vda;
+  var gti = normalIncome0 + specialIncome;
 
   input.__specialIncomeTotal = specialIncome;
-  var via = chapterVIA(input, regime, rules, gti);
+  var via = chapterVIA(input, regime, rules, gti, isResident && band !== 'normal');
 
   var totalIncome = round10(Math.max(0, gti - via.total));
 
@@ -328,7 +411,8 @@ function computeRegime(input, regime){
   var beUsedAgainstSpecial = 0;
   var specialBuckets = cg.buckets.filter(function(b){return b.special;})
     .map(function(b){ return { key:b.key, label:b.label, amount:b.amount, rate:b.rate }; });
-  if (os.specialTotal > 0) specialBuckets.push({ key:'lottery', label:'Winnings u/s 115BB', amount: os.specialTotal, rate: rules.cg.lottery115BB, noBasicExemption:true });
+  if (os.specialTotal > 0) specialBuckets.push({ key:'lottery', label:'Winnings u/s 115BB', amount: os.specialTotal, rate: rules.cg.lottery115BB, noBasicExemption:true, noSurchargeCap:true });
+  if (vda > 0) specialBuckets.push({ key:'vda', label:'Income from virtual digital assets u/s 115BBH', amount: vda, rate: rules.cg.vda115BBH, noBasicExemption:true, noSurchargeCap:true });
 
   if (isResident && normalTaxable < be && specialTaxable > 0){
     var shortfall = be - normalTaxable;
@@ -343,7 +427,8 @@ function computeRegime(input, regime){
 
   var taxNormal = slabTax(normalTaxable, regime === 'new' ? cfg.slabs : cfg.slabs[band]);
   var taxSpecialDetail = specialBuckets.filter(function(b){return b.amount>0;}).map(function(b){
-    return { label: b.label, amount: b.amount, rate: b.rate, tax: b.amount * b.rate };
+    return { key: b.key, label: b.label, amount: b.amount, rate: b.rate, tax: b.amount * b.rate,
+             noSurchargeCap: !!b.noSurchargeCap };
   });
   var taxSpecial = taxSpecialDetail.reduce(function(a,b){ return a + b.tax; }, 0);
   var taxBeforeRebate = taxNormal + taxSpecial;
@@ -377,7 +462,12 @@ function computeRegime(input, regime){
   var surRateSpecial = Math.min(surRate, SUR_SPECIAL_CAP);
   var taxNormalAfterRebate = Math.max(0, taxNormal - Math.min(rebate, taxNormal));
   var taxSpecialAfterRebate = Math.max(0, taxAfterRebate - taxNormalAfterRebate);
-  var surcharge = taxNormalAfterRebate * surRate + taxSpecialAfterRebate * surRateSpecial;
+  // The 15% cap covers capital gains only; lottery and VDA take the full rate.
+  var taxUncapped = taxSpecialDetail.filter(function(b){ return b.noSurchargeCap; })
+                                    .reduce(function(a,b){ return a + b.tax; }, 0);
+  var uncappedAfter = Math.min(taxUncapped, taxSpecialAfterRebate);
+  var surcharge = taxNormalAfterRebate * surRate + uncappedAfter * surRate +
+                  (taxSpecialAfterRebate - uncappedAfter) * surRateSpecial;
 
   var surMarginalRelief = 0;
   if (surRate > 0){
@@ -405,7 +495,7 @@ function computeRegime(input, regime){
   var totalPaid = tdsSalary + tdsOther + tcs + advance + selfAssessment;
 
   var balance = netTaxLiability - totalPaid;
-  var interest = computeInterest(netTaxLiability, tdsSalary + tdsOther + tcs, advance, input);
+  var interest = computeInterest(netTaxLiability, tdsSalary + tdsOther + tcs, advance, input, rules);
   var totalInterest = interest.s234A + interest.s234B + interest.s234C;
   var payable = 0, refund = 0;
   var finalBalance = balance + totalInterest + n(tp.lateFee234F);
@@ -417,6 +507,14 @@ function computeRegime(input, regime){
     ageBand: band,
     salary: sal, houseProperty: hp, capitalGains: cg, otherSources: os,
     familyPensionDeduction: fpDed, businessIncome: biz,
+    vdaIncome: vda,
+    lossesCarriedForward: {
+      houseProperty: hp.lossCarriedForward + hpCF,
+      business: bizCF,
+      speculative: specLossCF,
+      shortTermCapital: cg.lossCarriedForward.shortTerm,
+      longTermCapital: cg.lossCarriedForward.longTerm
+    },
     grossTotalIncome: gti,
     deductions: via,
     totalIncome: totalIncome,
@@ -447,7 +545,7 @@ function computeRegime(input, regime){
 }
 
 /* ---- s.234A / 234B / 234C (estimates) ---- */
-function computeInterest(netTax, tdsTcs, advanceTax, input){
+function computeInterest(netTax, tdsTcs, advanceTax, input, rules){
   var out = { s234A:0, s234B:0, s234C:0, notes:[] };
   if (!input.computeInterest) return out;
   var assessed = Math.max(0, netTax - tdsTcs);
@@ -458,7 +556,11 @@ function computeInterest(netTax, tdsTcs, advanceTax, input){
     out.notes.push('234A: 1%/month on unpaid tax for ' + monthsLate + ' month(s) past the due date.');
   }
   if (assessed >= 10000 && advanceTax < assessed * 0.90){
-    var monthsB = Math.max(1, n(input.monthsFromAprilForAssessment) || monthsLate || 1);
+    // 234B runs from 1 April of the assessment year to the date the tax is paid,
+    // taken as the filing date: months up to the due date plus months late.
+    var due = new Date((input.dueDate || (rules && rules.dueDate) || '') + 'T00:00:00Z');
+    var monthsToDue = isNaN(due.getTime()) ? 4 : (due.getUTCMonth() - 3 + 1);
+    var monthsB = Math.max(1, n(input.monthsFromAprilForAssessment) || (monthsToDue + monthsLate));
     out.s234B = Math.floor((assessed - advanceTax) * 0.01 * monthsB);
     out.notes.push('234B: 1%/month because advance tax paid was under 90% of assessed tax.');
   }
@@ -510,6 +612,7 @@ return {
   computeRegime: computeRegime,
   compare: compare,
   breakEvenDeduction: breakEvenDeduction,
+  dueDateFor: dueDateFor,
   slabTax: slabTax,
   ageBand: ageBand,
   _round10: round10

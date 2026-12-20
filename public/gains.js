@@ -108,7 +108,8 @@ function matchFIFO(trades, opts){
     var k = String(l.isin || l.symbol || '').toUpperCase().trim();
     (book[k] = book[k] || []).push({
       date: toUTC(l.date), qty: Math.abs(n(l.qty)), price: n(l.price),
-      charges: n(l.charges), assetClass: l.assetClass || 'EQUITY_LISTED',
+      charges: n(l.charges), chargesPerUnit: Math.abs(n(l.qty)) ? n(l.charges) / Math.abs(n(l.qty)) : 0,
+      assetClass: l.assetClass || 'EQUITY_LISTED',
       symbol: l.symbol || k, isin: l.isin || ''
     });
   });
@@ -123,6 +124,7 @@ function matchFIFO(trades, opts){
     var lots = book[t.key] = book[t.key] || [];
     if (t.side === 'BUY'){
       lots.push({ date:t.date, qty:t.qty, price:t.price, charges:t.charges,
+                  chargesPerUnit: t.qty ? t.charges / t.qty : 0,
                   assetClass:t.assetClass, symbol:t.symbol, isin:t.isin });
       return;
     }
@@ -161,7 +163,9 @@ function makeDisposal(sell, lot, qty, sellChargePerUnit, fmv, unmatched){
   var spec = ASSET[cls] || ASSET.EQUITY_LISTED;
   var buyDate = lot ? lot.date : null;
   var buyPrice = lot ? lot.price : 0;
-  var buyChargePerUnit = (lot && lot.qty) ? (lot.charges / Math.max(lot.qty, qty)) : 0;
+  /* per-unit charge fixed at purchase: lot.qty shrinks as the lot is sold off,
+     so dividing the original charges by it would over-count them */
+  var buyChargePerUnit = lot ? n(lot.chargesPerUnit) : 0;
 
   var proceeds = qty * sell.price;
   var actualCost = qty * buyPrice;
