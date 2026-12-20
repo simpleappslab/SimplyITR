@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SimplyITR: work out your Indian income-tax return on your own device</title>
-<meta name="description" content="SimplyITR reads your Form 16, AIS, 26AS and broker statements in your browser, picks the ITR form, compares the old and new regimes and builds an ITR JSON for the income-tax utility. No account, no upload.">
+<meta name="description" content="Add your Form 16, AIS, 26AS and broker statements and SimplyITR reads them in your browser, picks the ITR form, compares the old and new regimes and builds an ITR JSON for the income-tax utility. Your files are never sent to a server.">
 <meta name="theme-color" content="#2A3F6E" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E1320" media="(prefers-color-scheme: dark)">
 <meta property="og:title" content="SimplyITR">
-<meta property="og:description" content="Work out your Indian income-tax return in your browser. Your documents are read on your device and never uploaded.">
+<meta property="og:description" content="Add your tax documents and work out your Indian income-tax return in your browser. Your files are read on your device, not sent to a server.">
 <meta property="og:type" content="website">
 <link rel="icon" href="../icon-192.png">
 <link rel="apple-touch-icon" href="../icon-192.png">
@@ -134,8 +134,8 @@ footer p{margin:0 0 .5rem;max-width:46rem}
 
 <main id="main">
   <div class="wrap hero">
-    <h1>Work out your income-tax return without uploading a single document.</h1>
-    <p class="lede">SimplyITR reads your Form 16, AIS, 26AS and broker statements inside your browser, picks the ITR form you need, compares the old and new regimes, and builds a JSON file you load into the income-tax department's utility. There is no account and no server.</p>
+    <h1>Add your tax documents. Get your return worked out on your own device.</h1>
+    <p class="lede">Add your Form 16, AIS, 26AS and broker statements, or type the figures in yourself. SimplyITR reads the files in your browser, picks the ITR form you need, compares the old and new regimes, and builds a JSON file you load into the income-tax department's utility. Your files are never sent to a server.</p>
     <div class="ctas">
       <a class="btn primary" href="../">Start your return</a>
       <a class="btn plain" href="#limits">See what it can't do</a>
@@ -158,12 +158,12 @@ footer p{margin:0 0 .5rem;max-width:46rem}
   <section aria-labelledby="privacy">
     <div class="wrap split">
       <div>
-        <h2 id="privacy">Your documents stay on your device</h2>
-        <p>Form 16, AIS and your broker's P&amp;L hold your PAN, salary and investments. SimplyITR opens them in the browser you're using and nowhere else.</p>
+        <h2 id="privacy">Your files are read where you add them</h2>
+        <p>Form 16, AIS and your broker's P&amp;L hold your PAN, salary and investments. When you add them, SimplyITR opens them in the browser you're using. They aren't sent anywhere else.</p>
       </div>
       <dl class="facts">
         <div><dt>Account</dt><dd>None. You don't sign up or sign in.</dd></div>
-        <div><dt>Uploads</dt><dd>None. Files are read on the device, including password-protected Form 16 PDFs.</dd></div>
+        <div><dt>Your files</dt><dd>You pick them from your phone or laptop, and they're read right there, including password-protected Form 16 PDFs. No server receives them.</dd></div>
         <div><dt>Your draft</dt><dd>Saved in this browser's storage. One button erases it once you've filed.</dd></div>
         <div><dt>Internet</dt><dd>Needed to open the app the first time. After that it keeps working offline, and you can install it like an app.</dd></div>
       </dl>
@@ -174,8 +174,8 @@ footer p{margin:0 0 .5rem;max-width:46rem}
     <div class="wrap">
       <h2 id="does">What it does, in the order you meet it</h2>
       <ol class="steps">
-        <li><h3>Reads your tax documents</h3><p>Form 16, AIS, TIS and 26AS, so most figures are filled in before you type anything.</p></li>
-        <li><h3>Works out capital gains</h3><p>Matches buys and sells first-in, first-out, applies holding periods, the 23 July 2024 rate change and 31 January 2018 grandfathering, and keeps intraday and F&amp;O apart as business income.</p></li>
+        <li><h3>Reads the documents you add</h3><p>Form 16, AIS, TIS and 26AS fill in most figures for you. You can check, change or type any of them yourself.</p></li>
+        <li><h3>Works out capital gains</h3><p>From your broker or fund statements, it matches buys and sells first-in, first-out, applies holding periods, the 23 July 2024 rate change and 31 January 2018 grandfathering, and keeps intraday and F&amp;O apart as business income.</p></li>
         <li><h3>Picks your ITR form</h3><p>Chooses from ITR-1 to ITR-4 using your answers, and names the schedules you still have to fill.</p></li>
         <li><h3>Compares both regimes</h3><p>Slabs, the 87A rebate, surcharge and cess, and interest under 234A, 234B and 234C, side by side.</p></li>
         <li><h3>Suggests where to save</h3><p>Shows what a deduction is worth at your own tax rate.</p></li>
@@ -186,12 +186,13 @@ footer p{margin:0 0 .5rem;max-width:46rem}
 
   <section aria-labelledby="reads">
     <div class="wrap">
-      <h2 id="reads">What you can give it</h2>
+      <h2 id="reads">What you can add</h2>
       <ul class="docs">
         <li><b>Form 16</b><span>PDF from your employer, password-protected or not.</span></li>
         <li><b>AIS and TIS</b><span>JSON or PDF, as downloaded from the income-tax portal.</span></li>
         <li><b>Form 26AS</b><span>Your tax credit statement, as PDF or text.</span></li>
         <li><b>Capital gains statements</b><span>Tax P&amp;L from your broker or mutual fund registrar, as CSV, Excel or PDF. Each file is checked against the year you're filing.</span></li>
+        <li><b>A saved draft</b><span>The draft file you saved earlier, so you can pick up where you left off.</span></li>
       </ul>
     </div>
   </section>
@@ -202,8 +203,8 @@ footer p{margin:0 0 .5rem;max-width:46rem}
       <p>Knowing this up front saves you a surprise on filing day.</p>
       <ul class="limits">
         <li><b>It doesn't fetch your AIS or 26AS.</b> There is no public way to do that, so you download them from the portal yourself.</li>
-        <li><b>It doesn't connect to your broker or fund house.</b> You export the statement and open it here.</li>
-        <li><b>It doesn't file your return.</b> You upload and e-verify on incometax.gov.in.</li>
+        <li><b>It doesn't connect to your broker or fund house.</b> You download the statement and add it here.</li>
+        <li><b>It doesn't file your return.</b> You submit and e-verify it through the income-tax department.</li>
         <li><b>It doesn't fill every schedule.</b> Schedules AL, FA, FSI, TR and CFL are left for you, and Schedule CG gets totals rather than a row for each share or fund.</li>
       </ul>
     </div>
@@ -214,8 +215,8 @@ footer p{margin:0 0 .5rem;max-width:46rem}
       <h2 id="after">When you finish in SimplyITR</h2>
       <ol class="after">
         <li>Download the ITR offline utility for your year from incometax.gov.in.</li>
-        <li>Import the JSON that SimplyITR saved, and fill in anything the utility still asks for.</li>
-        <li>Run the utility's validation, then upload.</li>
+        <li>Import the JSON file you saved from SimplyITR, and fill in anything the utility still asks for.</li>
+        <li>Run the utility's validation, then submit your return from it.</li>
         <li>E-verify within 30 days. A return that isn't verified counts as not filed.</li>
       </ol>
     </div>
