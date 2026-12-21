@@ -336,7 +336,7 @@ function computeHouseProperty(input, regime){
    3. the s.112A exemption, applied to what is left of the 112A gains.
    Losses are absorbed by the highest-rate gains first, and by 112A gains last
    since those carry the annual exemption. */
-function computeCapitalGains(input, rules, otherHeadLoss){
+function computeCapitalGains(input, rules, otherHeadLoss, bf){
   var cg = input.capitalGains || {};
   var c = rules.cg;
   var exemptions    = n(cg.exemptions54);               // 54/54F/54EC claimed
@@ -374,6 +374,12 @@ function computeCapitalGains(input, rules, otherHeadLoss){
   stLoss = absorb(all, stLoss);
   var otherIn = Math.max(0, n(otherHeadLoss));
   var otherLeft = absorb(all, otherIn);
+  /* brought-forward capital losses (s.74), after this year's set-off:
+     a long-term loss only against long-term gains, a short-term one against any */
+  bf = bf || { shortTerm:0, longTerm:0 };
+  var bfLtIn = Math.max(0, n(bf.longTerm)), bfStIn = Math.max(0, n(bf.shortTerm));
+  var bfLtLeft = absorb(all.filter(function(b){ return b.lt; }), bfLtIn);
+  var bfStLeft = absorb(all, bfStIn);
 
   /* 1.25L exemption applies across all 112A gains, post-cut-off first */
   var post = all[2], pre = all[3];
@@ -395,6 +401,7 @@ function computeCapitalGains(input, rules, otherHeadLoss){
            setOff: { shortTermLoss: stLossIn - stLoss, longTermLoss: ltLossIn - ltLoss,
                      otherHeads: otherIn - otherLeft },
            otherHeadLossLeft: otherLeft,
+           broughtForwardUsed: { shortTerm: bfStIn - bfStLeft, longTerm: bfLtIn - bfLtLeft },
            lossCarriedForward: { shortTerm: stLoss, longTerm: ltLoss },
            grossGains: grossGains,
            total: Math.max(0, afterSetOff - exemptions) };
@@ -416,6 +423,58 @@ function computeOtherSources(input, rules){
     normalTotal: interestSavings + interestDeposits + dividend + familyPension + other,
     specialTotal: lottery
   };
+}
+
+/* ============================================================
+   Losses brought forward from earlier years
+   Each row: { ay:'2021-22', houseProperty, business, speculative,
+               shortTermCapital, longTermCapital } — what is still
+   unabsorbed from that year. A loss may be set off in the eight
+   assessment years after the one it arose in (four for speculative).
+   ============================================================ */
+var BF_TYPES = [
+  { key:'houseProperty',    label:'House property',          years:8 },
+  { key:'business',         label:'Business (non-speculative)', years:8 },
+  { key:'speculative',      label:'Speculative business',    years:4 },
+  { key:'shortTermCapital', label:'Short-term capital loss', years:8 },
+  { key:'longTermCapital',  label:'Long-term capital loss',  years:8 }
+];
+function ayStart(ay){ var y = parseInt(String(ay || '').slice(0, 4), 10); return isNaN(y) ? null : y; }
+function nextAY(y){ return y + '-' + String(y + 1).slice(2); }
+function broughtForwardPools(list, currentAY){
+  var cur = ayStart(currentAY) || 2026;
+  var pools = {}, total = {}, expired = [];
+  BF_TYPES.forEach(function(t){ pools[t.key] = []; total[t.key] = 0; });
+  (list || []).slice().sort(function(a, b){ return (ayStart(a.ay) || 0) - (ayStart(b.ay) || 0); })
+  .forEach(function(row){
+    var y = ayStart(row.ay);
+    if (y == null || y >= cur) return;              /* only earlier years */
+    BF_TYPES.forEach(function(t){
+      var amt = Math.max(0, Math.round(n(row[t.key])));
+      if (!amt) return;
+      var lastAY = y + t.years;
+      if (cur > lastAY){ expired.push({ ay: row.ay, type: t.key, label: t.label, amount: amt, lastAY: nextAY(lastAY) }); return; }
+      pools[t.key].push({ ay: row.ay, amount: amt, lastAY: nextAY(lastAY) });
+      total[t.key] += amt;
+    });
+  });
+  return { pools: pools, total: total, expired: expired };
+}
+/* Spread what was used across the years, oldest first, since the oldest
+   loss is the first to lapse. */
+function allocateBroughtForward(bfp, used){
+  var rows = [], setOff = 0, left = {};
+  BF_TYPES.forEach(function(t){
+    var u = Math.max(0, Math.round(n(used[t.key])));
+    left[t.key] = 0;
+    bfp.pools[t.key].forEach(function(p){
+      var take = Math.min(p.amount, u); u -= take; setOff += take;
+      rows.push({ ay: p.ay, type: t.key, label: t.label, amount: p.amount, setOff: take,
+                  left: p.amount - take, lastAY: p.lastAY });
+      left[t.key] += p.amount - take;
+    });
+  });
+  return { rows: rows, setOff: setOff, left: left, expired: bfp.expired };
 }
 
 /* ============================================================
@@ -456,7 +515,22 @@ function computeRegime(input, regime){
   u = Math.min(osNet, headLoss);  osNet  -= u; headLoss -= u;
   u = Math.min(hpInc, headLoss);  hpInc  -= u; headLoss -= u;
   u = Math.min(bizInc, headLoss); bizInc -= u; headLoss -= u;
-  var cg  = computeCapitalGains(input, rules, headLoss);
+
+  /* Losses brought forward from earlier years, after this year's set-off.
+     House property only against house property (s.71B), and not at all under
+     the new regime; speculative only against speculative profit (s.73);
+     other business loss against any business income, never salary (s.72). */
+  var bfp = broughtForwardPools(input.broughtForwardLosses, input.assessmentYear);
+  var bfUse = {};
+  bfUse.houseProperty = regime === 'new' ? 0 : Math.min(hpInc, bfp.total.houseProperty); hpInc -= bfUse.houseProperty;
+  var specInBiz = Math.min(bizInc, Math.max(0, spec));
+  bfUse.speculative = Math.min(specInBiz, bfp.total.speculative); bizInc -= bfUse.speculative;
+  bfUse.business = Math.min(bizInc, bfp.total.business); bizInc -= bfUse.business;
+  var cg  = computeCapitalGains(input, rules, headLoss,
+                                { shortTerm: bfp.total.shortTermCapital, longTerm: bfp.total.longTermCapital });
+  bfUse.shortTermCapital = cg.broughtForwardUsed.shortTerm;
+  bfUse.longTermCapital = cg.broughtForwardUsed.longTerm;
+  var bfOut = allocateBroughtForward(bfp, bfUse);
   var unabsorbed = cg.otherHeadLossLeft;
   var hpCF = Math.min(hpLoss, unabsorbed);                // house-property loss absorbed last
   var bizCF = unabsorbed - hpCF;
@@ -567,8 +641,19 @@ function computeRegime(input, regime){
   var balance = netTaxLiability - totalPaid;
   var interest = computeInterest(netTaxLiability, tdsSalary + tdsOther + tcs, advance, input, rules);
   var totalInterest = interest.s234A + interest.s234B + interest.s234C;
+  /* Updated return (s.139(8A)): additional tax under s.140B on the tax and
+     interest still due, with any refund already received added back. */
+  var updated = null;
+  if (input.filingType === 'UPDATED'){
+    var ur = itruRate(input.assessmentYear, input.filingDate);
+    var refundBack = Math.max(0, n(input.updatedReturn && input.updatedReturn.refundReceived));
+    var base = Math.max(0, netTaxLiability + totalInterest - (tdsSalary + tdsOther + tcs + advance) + refundBack);
+    updated = { rate: ur ? ur.rate : null, months: ur ? ur.months : null, lastDate: ur ? ur.lastDate : null,
+                base: base, refundAddedBack: refundBack,
+                additionalTax: ur ? Math.round(base * ur.rate) : 0, outOfTime: !ur };
+  }
   var payable = 0, refund = 0;
-  var finalBalance = balance + totalInterest + n(tp.lateFee234F);
+  var finalBalance = balance + totalInterest + n(tp.lateFee234F) + (updated ? updated.additionalTax + updated.refundAddedBack : 0);
   if (finalBalance > 0) payable = Math.round(finalBalance/10)*10; else refund = Math.round(-finalBalance/10)*10;
 
   return {
@@ -579,12 +664,17 @@ function computeRegime(input, regime){
     familyPensionDeduction: fpDed, businessIncome: biz,
     vdaIncome: vda,
     lossesCarriedForward: {
-      houseProperty: hp.lossCarriedForward + hpCF,
-      business: bizCF,
-      speculative: specLossCF,
-      shortTermCapital: cg.lossCarriedForward.shortTerm,
-      longTermCapital: cg.lossCarriedForward.longTerm
+      houseProperty: hp.lossCarriedForward + hpCF + bfOut.left.houseProperty,
+      business: bizCF + bfOut.left.business,
+      speculative: specLossCF + bfOut.left.speculative,
+      shortTermCapital: cg.lossCarriedForward.shortTerm + bfOut.left.shortTermCapital,
+      longTermCapital: cg.lossCarriedForward.longTerm + bfOut.left.longTermCapital
     },
+    lossesOfThisYear: {
+      houseProperty: hp.lossCarriedForward + hpCF, business: bizCF, speculative: specLossCF,
+      shortTermCapital: cg.lossCarriedForward.shortTerm, longTermCapital: cg.lossCarriedForward.longTerm
+    },
+    broughtForward: bfOut,
     grossTotalIncome: gti,
     deductions: via,
     totalIncome: totalIncome,
@@ -609,9 +699,42 @@ function computeRegime(input, regime){
                  advanceTax: advance, selfAssessmentTax: selfAssessment, total: totalPaid },
     interest: interest,
     lateFee234F: n(tp.lateFee234F),
+    updatedReturn: updated,
     amountPayable: payable,
     refundDue: refund
   };
+}
+
+/* ---- Updated return: s.139(8A) window and s.140B additional tax ----
+   Counted from the end of the assessment year (31 March): 25% of the tax
+   and interest due if filed within 12 months, 50% within 24, 60% within 36,
+   70% within 48 (Finance Act 2025). After 48 months no updated return. */
+var ITRU_BANDS = [[12, 0.25], [24, 0.50], [36, 0.60], [48, 0.70]];
+function todayISO(){ var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+function itruRate(ay, dateISO){
+  var y = ayStart(ay); if (y == null) return null;
+  var endYear = y + 1, date = String(dateISO || todayISO()).slice(0, 10);
+  for (var i = 0; i < ITRU_BANDS.length; i++){
+    var edge = (endYear + i + 1) + '-03-31';
+    if (date <= edge){
+      var dy = +date.slice(0, 4), dm = +date.slice(5, 7);
+      var months = Math.max(0, (dy - endYear) * 12 + (dm - 3));
+      return { rate: ITRU_BANDS[i][1], band: ITRU_BANDS[i][0], months: months,
+               bandEnds: edge, lastDate: (endYear + 4) + '-03-31' };
+    }
+  }
+  return null;
+}
+/* For a year whose return is already filed: tax and interest on the updated
+   income, less taxes credited, plus refund received, times the rate. */
+function itruCompute(o){
+  o = o || {};
+  var r = o.rate != null ? { rate: o.rate } : itruRate(o.ay, o.date);
+  if (!r) return null;
+  var aggregate = Math.max(0, Math.round(n(o.taxAndInterest) - n(o.paid) + n(o.refund)));
+  var additional = Math.round(aggregate * r.rate);
+  return { aggregate: aggregate, rate: r.rate, additional: additional, payable: aggregate + additional,
+           lastDate: r.lastDate, bandEnds: r.bandEnds };
 }
 
 /* ---- s.234A / 234B / 234C (estimates) ---- */
@@ -684,6 +807,10 @@ return {
   breakEvenDeduction: breakEvenDeduction,
   dueDateFor: dueDateFor,
   hraExemption: hraExemption,
+  itruRate: itruRate,
+  itruCompute: itruCompute,
+  BF_TYPES: BF_TYPES,
+  broughtForwardPools: broughtForwardPools,
   hraCities: hraCities,
   isHraMetro: isHraMetro,
   ITEMS_80C: ITEMS_80C,
